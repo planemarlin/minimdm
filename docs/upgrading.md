@@ -78,6 +78,8 @@ The `app` container runs migrations automatically on startup, same as bare-metal
 
 2. **`docker-compose.override.yml`**, for anything not covered by an environment variable — extra volumes, resource limits, additional services. Compose merges it automatically; no flags needed. It's gitignored, so it survives every future upgrade untouched. This is [Docker Compose's own standard mechanism](https://docs.docker.com/compose/how-tos/multiple-compose-files/merge/) for host-specific overrides — nothing miniMDM-specific about how it works, beyond which values are already exposed as env vars above.
 
+**Docker Compose and PostgreSQL access.** `docker-compose.yml` publishes PostgreSQL on `127.0.0.1` only (it used to listen on all interfaces) and builds the app's `DATABASE_URL` from `POSTGRES_PASSWORD`. Nothing changes for an installation that only connects from the Docker host. If you connect to the database from another machine, add a `docker-compose.override.yml` with `ports: !override ["<host-ip>:5432:5432"]` (Docker Compose 2.24+) and restrict access with a firewall. If you set a database password by editing `DATABASE_URL` in `docker-compose.yml`, see the next section: move it to `POSTGRES_PASSWORD` in `.env`, which must match the password the database already has (see [Changing the database password](docker-setup.md#changing-the-database-password)).
+
 ### If you already edited docker-compose.yml directly
 
 If you customized `docker-compose.yml` before this pattern existed — most commonly a changed port mapping — git will refuse to fast-forward, or will report a conflict on that file, the next time you try to upgrade. To move to the parameterized version without losing your customization or hand-merging anything:

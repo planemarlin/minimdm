@@ -50,10 +50,10 @@ This script will:
 ### PostgreSQL
 - **Container**: minimdm-postgres
 - **Host**: postgres (within Docker network)
-- **Port**: 5432 (published on all host interfaces by default, not just localhost — see [Production Considerations](#production-considerations))
+- **Port**: 5432, published on the host's loopback interface only (`127.0.0.1`), so tools on the Docker host can connect but other machines cannot — see [Production Considerations](#production-considerations)
 - **Database**: minimdm
 - **User**: minimdm
-- **Password**: minimdm
+- **Password**: `POSTGRES_PASSWORD` from `.env` (default: `minimdm`)
 - **Volume**: `postgres_data` (persistent storage)
 
 ### miniMDM Application
@@ -106,7 +106,8 @@ docker compose build --no-cache
 
 All environment variables can be set in `.env`. Key variables:
 
-- `DATABASE_URL`: PostgreSQL connection string (default for Docker: `postgresql://minimdm:minimdm@postgres:5432/minimdm`)
+- `DATABASE_URL`: PostgreSQL connection string. In Docker, `docker-compose.yml` builds it for the app container from `POSTGRES_PASSWORD`, so a `DATABASE_URL` line in `.env` has no effect there
+- `POSTGRES_PASSWORD`: Password of the `minimdm` database user (default: `minimdm`). Used for both the database and the app's connection, so this is the only place to change it. Use letters and digits, or URL-encode special characters, because it becomes part of a URL. It is applied when the database volume is first created; see [Changing the database password](#changing-the-database-password)
 - `CONFIG_FILE`: Path to miniMDM config file (default: `config/minimdm.yaml`)
 - `SECRET_KEY`: JWT secret key (⚠️ Change in production!)
 - `ADMIN_USERNAME`: Initial admin user (created on first run)
@@ -114,15 +115,27 @@ All environment variables can be set in `.env`. Key variables:
 - `DEBUG`: Enable debug logging (default: `false`)
 - `PORT`: Port the app listens on **inside** the container (default: `8000`)
 - `APP_PORT`: Host port mapped to the app container (default: `8000`) — set this in `.env` to change the port you access miniMDM on, rather than editing `docker-compose.yml`
-- `POSTGRES_PORT`: Host port mapped to the PostgreSQL container (default: `5432`)
+- `POSTGRES_PORT`: Host port mapped to the PostgreSQL container, on `127.0.0.1` only (default: `5432`)
 
 ## Database Initialization
 
 The PostgreSQL service automatically:
 1. Creates the `minimdm` database
-2. Creates the `minimdm` user with password `minimdm`
+2. Creates the `minimdm` user with the password from `POSTGRES_PASSWORD` (default `minimdm`)
 
 The miniMDM application automatically creates required tables and schemas on startup via SQLAlchemy.
+
+### Changing the database password
+
+PostgreSQL only reads `POSTGRES_PASSWORD` when it first creates the database volume. For a fresh installation, set it in `.env` before the first `docker compose up`. On an installation that already has data, setting it in `.env` alone would make the app use a password the database does not have, so change it in the database first:
+
+```bash
+docker compose exec postgres psql -U minimdm -d minimdm -c "ALTER USER minimdm PASSWORD 'new-password'"
+# put POSTGRES_PASSWORD=new-password in .env, then:
+docker compose up -d
+```
+
+`docker compose up -d` recreates the app container with the new connection string. Pick a password of letters and digits, or URL-encode special characters.
 
 ## Troubleshooting
 
@@ -170,9 +183,9 @@ Before deploying to production:
 1. Change `SECRET_KEY` to a strong random value
 2. Change `ADMIN_USERNAME` and `ADMIN_PASSWORD` to secure credentials
 3. Set `DEBUG=false`
-4. Use proper PostgreSQL credentials (not `minimdm:minimdm`)
+4. Set a strong `POSTGRES_PASSWORD` in `.env` (not the default `minimdm`)
 5. Use a proper secret management system for sensitive values
-6. Configure proper networking. By default `docker-compose.yml` publishes PostgreSQL (`POSTGRES_PORT`, 5432) on **all host interfaces**, not just localhost, with the default `minimdm:minimdm` credentials. On any host that is reachable from other machines, bind it to loopback with a `docker-compose.override.yml` (`ports: !override ["127.0.0.1:5432:5432"]`, Docker Compose 2.24+), or restrict it with a firewall
+6. Configure proper networking. PostgreSQL is published on `127.0.0.1` only, so it is not reachable from other machines. To let another machine connect (not recommended), add a `docker-compose.override.yml` with `ports: !override ["<host-ip>:5432:5432"]` (Docker Compose 2.24+) and restrict access with a firewall. The application port (`APP_PORT`) is published on all interfaces: put a reverse proxy with HTTPS in front of it (see [deployment.md](deployment.md))
 7. Enable HTTPS
 8. Set up proper backups for the `postgres_data` volume
 9. Review and configure resource limits in `docker-compose.yml`
