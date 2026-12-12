@@ -440,6 +440,8 @@ async function loadRecordDetail(schema, obj, recordId, objConfig, opts = {}) {
   const pageTitle = document.getElementById("detail-page-title");
   if (pageTitle) pageTitle.textContent = recordLabel;
 
+  _renderValidationBanner(record, objConfig);
+
   // Show code in sub-line if available
   const codeKey = Object.keys(objConfig.attributes || {}).find(k => _isIdentifier(k) && k !== firstAttrKey);
   if (codeKey && record[codeKey]) {
@@ -577,6 +579,32 @@ async function loadRecordDetail(schema, obj, recordId, objConfig, opts = {}) {
   if (relatedContainer) {
     await _renderChildPanels(relatedContainer, schema, obj, recordId);
   }
+}
+
+// Why a record is marked Invalid: one row per broken rule, naming the column that breaks it.
+function _renderValidationBanner(record, objConfig) {
+  const box = document.getElementById("validation-banner");
+  const violations = record.validation_rule_violations;
+  if (!box || !violations) return;
+
+  let body;
+  if (violations.length) {
+    const rows = violations.map(v => {
+      const attr = (objConfig.attributes || {})[v.attribute] || {};
+      return `<tr><td class="val-column">${escHtml(attr.name || v.attribute)}</td><td>${escHtml(v.message)}</td></tr>`;
+    }).join("");
+    const count = violations.length === 1 ? "1 validation rule" : `${violations.length} validation rules`;
+    body = `<strong>Invalid: this record breaks ${count}.</strong>
+      <table class="val-table"><thead><tr><th>Column</th><th>Problem</th></tr></thead><tbody>${rows}</tbody></table>`;
+  } else {
+    // The rules have changed since the record was last saved. Retired and deleted records
+    // can't be edited, so don't promise them that a save will clear the mark.
+    const editable = record._state !== "retired" && !record._deleted_at;
+    body = `<strong>This record is marked Invalid, but it passes the current rules.</strong>${
+      editable ? " The mark is cleared the next time the record is saved." : ""}`;
+  }
+  box.innerHTML = `<div class="val-banner">${body}</div>`;
+  box.hidden = false;
 }
 
 async function _renderChildPanels(container, schema, parentObj, parentId) {

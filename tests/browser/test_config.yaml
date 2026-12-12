@@ -80,3 +80,30 @@ schemas:
             - name: Same phone
               fields: [phone]
               normalize: digits
+      rule_item:
+        name: Rule Item
+        description: Validation rules on several columns (see test_validation_banner.py)
+        attributes:
+          code:
+            name: Code
+            type: string
+            char_class: alnum
+          credit_limit:
+            name: Credit limit
+            type: numeric
+            min: 0
+            max: 100000
+          start_date:
+            name: Start date
+            type: date
+          end_date:
+            name: End date
+            type: date
+            compare: {op: gt, field: start_date}
+          country:
+            name: Country
+            type: string
+          vat_number:
+            name: VAT number
+            type: string
+            required_if: {field: country, equals: SE}

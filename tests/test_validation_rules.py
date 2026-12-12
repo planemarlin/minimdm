@@ -9,7 +9,15 @@ other test object, and cleaned up per-test by the shared `clean_records`
 fixture.
 """
 
+import os
+from datetime import date, datetime
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import create_engine, text
+
 from app.core.schema_loader import validate_config
+from app.core.validation import record_violations
 
 
 def _create(client, **attrs):
@@ -521,3 +529,127 @@ def test_inbound_push_with_uncoercible_value_returns_422(client, clean_records, 
     )
     assert res.status_code == 422
     assert "not a valid number" in res.json()["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Why a record is invalid: message wording and the single-record response
+# ---------------------------------------------------------------------------
+
+def _messages(attributes, document):
+    return {
+        v["attribute"]: v["message"]
+        for v in record_violations({"attributes": attributes}, document)
+    }
+
+
+def test_messages_use_column_names_and_plain_words():
+    attributes = {
+        "price": {"name": "Unit Price", "type": "numeric", "min": 0, "max": 100000},
+        "low": {"name": "Lowest", "type": "numeric", "max": 2.0},
+        "code": {"name": "Code", "char_class": "alnum"},
+        "label": {"name": "Label", "char_class": "alpha"},
+        "country": {"name": "Country"},
+        "state": {"name": "State", "required_if": {"field": "country", "equals": "US"}},
+        "contact": {"name": "Contact Name"},
+        "phone": {"name": "Contact Phone", "required_if": {"field": "contact"}},
+        "first_ref": {"name": "Primary Ref"},
+        "second_ref": {"name": "Secondary Ref", "forbidden_if_absent": "first_ref"},
+    }
+    document = {
+        "price": -5, "low": Decimal("3"), "code": "A-1", "label": "a1",
+        "country": "US", "contact": "Anna", "second_ref": "x",
+    }
+    assert _messages(attributes, document) == {
+        "price": "must be at least 0",
+        "low": "must be at most 2",
+        "code": "must contain only letters and digits",
+        "label": "must contain only letters",
+        "state": "required because Country is US",
+        "phone": "required because Contact Name is filled in",
+        "second_ref": "must be empty because Primary Ref is empty",
+    }
+
+
+@pytest.mark.parametrize("op, value, other, expected", [
+    ("gt", date(2026, 1, 1), date(2026, 3, 1), "must be after Start (2026-03-01)"),
+    ("gte", datetime(2026, 1, 1), datetime(2026, 3, 1),
+     "must be on or after Start (2026-03-01)"),
+    ("lt", datetime(2026, 3, 2), datetime(2026, 3, 1, 14, 30),
+     "must be before Start (2026-03-01 14:30)"),
+    ("lte", datetime(2026, 3, 2), datetime(2026, 3, 1),
+     "must be on or before Start (2026-03-01)"),
+    ("gt", 1, Decimal("5.000000"), "must be greater than Start (5)"),
+    ("gte", 1, Decimal("1000"), "must be at least Start (1000)"),
+    ("lt", 9, 5, "must be less than Start (5)"),
+    ("lte", 9, 5, "must be at most Start (5)"),
+    ("eq", "a", "b", "must be equal to Start (b)"),
+    ("ne", "b", "b", "must be different from Start (b)"),
+])
+def test_compare_messages(op, value, other, expected):
+    attributes = {
+        "end": {"name": "End", "compare": {"op": op, "field": "start"}},
+        "start": {"name": "Start"},
+    }
+    assert _messages(attributes, {"end": value, "start": other}) == {"end": expected}
+
+
+def test_violations_are_listed_in_column_order():
+    attributes = {"a": {"min": 0}, "b": {"required_if": {"field": "a"}}, "c": {"max": 0}}
+    assert list(_messages(attributes, {"a": -1, "c": 1})) == ["a", "b", "c"]
+
+
+def test_messages_fall_back_to_the_key_without_a_name():
+    attributes = {"state": {"required_if": {"field": "country", "equals": True}}, "country": {}}
+    assert _messages(attributes, {"country": True}) == {
+        "state": "required because country is true"
+    }
+
+
+def _save_invalid(client, **attrs):
+    resp = client.post(
+        "/api/records/test/validation_demo",
+        json=attrs,
+        params={"confirm_validation_override": "true"},
+    )
+    assert resp.status_code == 201
+    return resp.json()["id"]
+
+
+def test_get_record_lists_every_broken_rule(client, clean_records):
+    rid = _save_invalid(
+        client, unit_price=-5, code="A-1", start_date="2026-03-01", end_date="2026-01-01"
+    )
+    record = client.get(f"/api/records/test/validation_demo/{rid}").json()
+    assert {(v["attribute"], v["message"]) for v in record["validation_rule_violations"]} == {
+        ("unit_price", "must be at least 0"),
+        ("code", "must contain only letters and digits"),
+        ("end_date", "must be after Start Date (2026-03-01)"),
+    }
+
+
+def test_get_record_omits_violations_for_a_valid_record(client, clean_records):
+    resp = _create(client, unit_price=5)
+    record = client.get(f"/api/records/test/validation_demo/{resp.json()['id']}").json()
+    assert "validation_rule_violations" not in record
+
+
+@pytest.mark.parametrize("stored, price", [("invalid", 5), ("valid", -5)])
+def test_get_record_follows_the_stored_status(client, clean_records, stored, price):
+    """Rules can change after a save: the reasons must never disagree with the pill."""
+    rid = _save_invalid(client, unit_price=-5)
+    engine = create_engine(os.environ["TEST_DATABASE_URL"])
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                'UPDATE "test"."validation_demo" SET _validation_status = :s, unit_price = :p'
+                " WHERE _id = :id"
+            ),
+            {"s": stored, "p": price, "id": rid},
+        )
+    engine.dispose()
+
+    record = client.get(f"/api/records/test/validation_demo/{rid}").json()
+    if stored == "invalid":
+        assert record["validation_rule_violations"] == []
+    else:
+        assert "validation_rule_violations" not in record

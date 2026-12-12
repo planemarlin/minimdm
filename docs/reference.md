@@ -203,7 +203,7 @@ objects:
     "detail": "One or more validation rules failed. Confirm to override and save anyway.",
     "confirmation_required": true,
     "validation_rule_violations": [
-      {"attribute": "unit_price", "rule": "min", "message": "must be >= 0"}
+      {"attribute": "unit_price", "rule": "min", "message": "must be at least 0"}
     ]
   }
   ```
@@ -225,6 +225,15 @@ row over a rule violation — every row is written, and rows that fail a rule ar
 `_validation_status: "invalid"`. The response gains `imported` (total rows inserted or updated)
 and `rows` (per-row detail including `_validation_status`) alongside the existing
 `inserted`/`updated`/`errors`/`total` fields, so an operator can see which rows need review.
+
+**Seeing why a record is invalid**: `GET /api/records/{schema}/{obj}/{id}` adds
+`validation_rule_violations` (same shape as above, one entry per broken rule) to a record whose
+`_validation_status` is `invalid`, and the record's page lists them by column. The reasons are not
+stored: they are worked out from the current rules on each read. After a rule change the list can
+therefore be empty for a record still marked `invalid` (the mark is recomputed on the next save),
+and a record marked `valid` gets no list even if it would break a new rule. List responses do not
+include the field. Match on `attribute` and `rule`; the `message` text is meant for people and may
+change.
 
 **Publish behavior**: `_validation_status` is never copied from the draft — publishing a draft
 recomputes it fresh against the data being promoted to `active`. Publishing never blocks on an

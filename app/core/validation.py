@@ -26,7 +26,8 @@ Two Cerberus quirks shaped this module's shape:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 
 from cerberus import Validator
 
@@ -38,6 +39,42 @@ _COMPARE_OPS = {
     "eq": lambda a, b: a == b,
     "ne": lambda a, b: a != b,
 }
+
+# How an operator reads in a violation message; dates have their own wording where it differs.
+_COMPARE_WORDS = {
+    "gt": "greater than",
+    "gte": "at least",
+    "lt": "less than",
+    "lte": "at most",
+    "eq": "equal to",
+    "ne": "different from",
+}
+_COMPARE_DATE_WORDS = {"gt": "after", "gte": "on or after", "lt": "before", "lte": "on or before"}
+
+_CHAR_CLASS_WORDS = {"alpha": "letters", "alnum": "letters and digits"}
+
+
+def _column_name(obj_config: dict, key: str) -> str:
+    """The attribute's configured display name, or its key when it has none."""
+    attr = (obj_config.get("attributes") or {}).get(key) or {}
+    return attr.get("name") or key
+
+
+def _format_value(value) -> str:
+    """Show a value the way a user would write it, not as Python would."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, datetime):
+        if value.hour == value.minute == value.second == 0:
+            return value.date().isoformat()
+        return value.strftime("%Y-%m-%d %H:%M:%S" if value.second else "%Y-%m-%d %H:%M")
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 def _comparable(a, b):
@@ -55,6 +92,9 @@ def _comparable(a, b):
 
 
 class _RuleValidator(Validator):
+    def _name_of(self, key):
+        return _column_name(self._config["obj_config"], key)
+
     def _validate_char_class(self, char_class, field, value):
         """{'type': 'string'}"""
 
@@ -68,7 +108,7 @@ class _RuleValidator(Validator):
         value = str(value)
         ok = value.isalpha() if char_class == "alpha" else value.isalnum()
         if not ok:
-            self._error(field, f"char_class:must contain only {char_class} characters")
+            self._error(field, f"char_class:must contain only {_CHAR_CLASS_WORDS[char_class]}")
 
     def _validate_forbidden_if_absent(self, other_field, field, value):
         """{'type': 'string'}"""
@@ -79,7 +119,8 @@ class _RuleValidator(Validator):
         other_field = self.schema[field].get("forbidden_if_absent")
         if self.document.get(other_field) in (None, ""):
             self._error(
-                field, f"forbidden_if_absent:must be empty because '{other_field}' is empty"
+                field,
+                f"forbidden_if_absent:must be empty because {self._name_of(other_field)} is empty",
             )
 
     def _validate_compare(self, compare, field, value):
@@ -92,7 +133,9 @@ class _RuleValidator(Validator):
         other_val = self.document.get(spec.get("field"))
         if other_val in (None, ""):
             return
-        fn = _COMPARE_OPS[spec["op"]]
+        op = spec["op"]
+        fn = _COMPARE_OPS[op]
+        other = f"{self._name_of(spec['field'])} ({_format_value(other_val)})"
         try:
             ok = fn(*_comparable(value, other_val))
         except TypeError:
@@ -100,12 +143,14 @@ class _RuleValidator(Validator):
             # can't be ordered is itself a violation, not a 500.
             self._error(
                 field,
-                f"compare:cannot compare with '{spec['field']}' ({other_val!r}):"
-                " incompatible types",
+                f"compare:cannot be compared with {other} because the types differ",
             )
             return
         if not ok:
-            self._error(field, f"compare:must be {spec['op']} '{spec['field']}' ({other_val!r})")
+            words = _COMPARE_WORDS[op]
+            if isinstance(other_val, date):
+                words = _COMPARE_DATE_WORDS.get(op, words)
+            self._error(field, f"compare:must be {words} {other}")
 
 
 def build_cerberus_schema(obj_config: dict) -> dict:
@@ -150,12 +195,13 @@ def _required_if_violations(obj_config: dict, document: dict) -> list[dict]:
             continue
 
         other_val = document.get(rule["field"])
+        other = _column_name(obj_config, rule["field"])
         if "equals" in rule:
             condition_met = other_val == rule["equals"]
-            reason = f"'{rule['field']}' is '{rule['equals']}'"
+            reason = f"{other} is {_format_value(rule['equals'])}"
         else:
             condition_met = other_val not in (None, "")
-            reason = f"'{rule['field']}' is present"
+            reason = f"{other} is filled in"
 
         if condition_met and document.get(attr_key) in (None, ""):
             violations.append({
@@ -179,13 +225,13 @@ def record_violations(obj_config: dict, document: dict) -> list[dict]:
     schema = build_cerberus_schema(obj_config)
     if schema:
         doc = {k: (None if v == "" else v) for k, v in document.items()}
-        validator = _RuleValidator(schema, allow_unknown=True)
+        validator = _RuleValidator(schema, allow_unknown=True, obj_config=obj_config)
         validator.validate(doc)
         for err in validator._errors:
             if err.rule == "min":
-                rule, message = "min", f"must be >= {err.constraint}"
+                rule, message = "min", f"must be at least {_format_value(err.constraint)}"
             elif err.rule == "max":
-                rule, message = "max", f"must be <= {err.constraint}"
+                rule, message = "max", f"must be at most {_format_value(err.constraint)}"
             elif err.info:
                 info_msg = str(err.info[0])
                 rule, message = (
@@ -195,4 +241,6 @@ def record_violations(obj_config: dict, document: dict) -> list[dict]:
                 rule, message = (err.rule or "rule"), str(err)
             violations.append({"attribute": err.field, "rule": rule, "message": message})
 
-    return violations
+    # List them in the order the columns appear in the config, which is the order on screen.
+    order = {key: i for i, key in enumerate(obj_config.get("attributes") or {})}
+    return sorted(violations, key=lambda v: order.get(v["attribute"], len(order)))
