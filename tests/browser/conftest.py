@@ -104,6 +104,8 @@ def clean_browser_records(_db_engine):
     from sqlalchemy import text
     with _db_engine.connect() as conn:
         for tbl in (
+            '"browser"."rule_item_history"',
+            '"browser"."rule_item"',
             '"browser"."governed_item_history"',
             '"browser"."governed_item"',
             '"browser"."audited_item_history"',

@@ -255,7 +255,15 @@ def get_record(
     if not row:
         raise HTTPException(404, "Record not found")
 
-    return _serialize_row(dict(row))
+    record = _serialize_row(dict(row))
+    # Only binary _validation_status is stored, so work out *why* on read, from the typed row.
+    # Gated on the stored status so the reasons never disagree with the Invalid pill; after a
+    # rule change the list can therefore be empty for a record still marked invalid.
+    if row["_validation_status"] == "invalid":
+        record["validation_rule_violations"] = validation_svc.record_violations(
+            tm.get_object_config(schema, obj) or {}, dict(row)
+        )
+    return record
 
 
 # ---------------------------------------------------------------------------
