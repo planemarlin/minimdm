@@ -38,6 +38,14 @@ If you would rather choose the moment, set `duplicates: rescan: manual` under `m
 
 ---
 
+## Validation rules: more of them take effect
+
+Some rules that loaded without complaint never did anything. These now work: `min`/`max` on `date` attributes and with quoted numbers, `required_if` with `equals` on date, number and boolean columns, and rules on or against `reference:` attributes. Records already saved keep their Valid/Invalid mark until they are next saved, so expect some to turn Invalid on their next edit.
+
+Rules that cannot work no longer stop the config from loading (before, a `compare` with an unknown operator did). Each is logged at startup as `Config warning: … the rule is ignored`, so check the log after upgrading.
+
+---
+
 ## Bare-metal / systemd
 
 ```bash

@@ -9,14 +9,19 @@ other test object, and cleaned up per-test by the shared `clean_records`
 fixture.
 """
 
+import json
 import os
-from datetime import date, datetime
+import uuid
+from datetime import date, datetime, timezone
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import create_engine, text
 
-from app.core.schema_loader import validate_config
+from app.api import schemas_api
+from app.api.import_export import _template_example_value
+from app.core.schema_loader import load_config, rule_warnings, validate_config
 from app.core.validation import record_violations
 
 
@@ -237,7 +242,7 @@ def test_import_never_hard_fails_on_rule_violation_but_flags_rows(client, clean_
     assert flagged[0]["code"] == "CD34"
 
 
-def test_validate_config_rejects_dangling_rule_references():
+def test_dangling_rule_references_are_warned_about():
     bad_config = {
         "schemas": {
             "test": {
@@ -265,20 +270,20 @@ def test_validate_config_rejects_dangling_rule_references():
             }
         }
     }
-    errors = validate_config(bad_config)
-    assert any("required_if.field" in e for e in errors)
-    assert any("forbidden_if_absent" in e for e in errors)
-    assert any("compare.op" in e for e in errors)
+    assert validate_config(bad_config) == []
+    warnings = rule_warnings(bad_config)
+    assert any("required_if.field" in w for w in warnings)
+    assert any("forbidden_if_absent" in w for w in warnings)
+    assert any("compare.op" in w for w in warnings)
 
 
-def test_validate_config_rejects_invalid_char_class():
+def test_invalid_char_class_is_warned_about():
     bad_config = {
         "schemas": {"test": {"objects": {"widget": {"attributes": {
             "a": {"name": "A", "type": "string", "char_class": "numeric"},
         }}}}}
     }
-    errors = validate_config(bad_config)
-    assert any("char_class" in e for e in errors)
+    assert any("char_class" in w for w in rule_warnings(bad_config))
 
 
 def test_client_cannot_set_validation_status_directly(client, clean_records):
@@ -452,35 +457,34 @@ def test_record_violations_never_raises_on_incomparable_types():
     assert violations[0]["rule"] == "compare"
 
 
-def test_validate_config_rejects_compare_across_incompatible_types():
+def test_compare_across_incompatible_types_is_warned_about():
     bad_config = {
         "schemas": {"test": {"objects": {"widget": {"attributes": {
             "a": {"name": "A", "type": "date", "compare": {"op": "gt", "field": "b"}},
             "b": {"name": "B", "type": "integer"},
         }}}}}
     }
-    errors = validate_config(bad_config)
-    assert any("compare.field" in e and "incompatible type" in e for e in errors)
+    warnings = rule_warnings(bad_config)
+    assert any("compare.field" in w and "incompatible type" in w for w in warnings)
 
 
-def test_validate_config_allows_compare_between_integer_and_numeric():
+def test_compare_between_integer_and_numeric_is_not_warned_about():
     ok_config = {
         "schemas": {"test": {"objects": {"widget": {"attributes": {
             "a": {"name": "A", "type": "numeric", "compare": {"op": "gte", "field": "b"}},
             "b": {"name": "B", "type": "integer"},
         }}}}}
     }
-    assert validate_config(ok_config) == []
+    assert rule_warnings(ok_config) == []
 
 
-def test_validate_config_rejects_char_class_on_non_text_attribute():
+def test_char_class_on_non_text_attribute_is_warned_about():
     bad_config = {
         "schemas": {"test": {"objects": {"widget": {"attributes": {
             "a": {"name": "A", "type": "integer", "char_class": "alnum"},
         }}}}}
     }
-    errors = validate_config(bad_config)
-    assert any("char_class only applies to" in e for e in errors)
+    assert any("char_class only applies to" in w for w in rule_warnings(bad_config))
 
 
 def test_revert_recomputes_validation_status(client, clean_records):
@@ -594,12 +598,19 @@ def test_compare_messages(op, value, other, expected):
 
 
 def test_violations_are_listed_in_column_order():
-    attributes = {"a": {"min": 0}, "b": {"required_if": {"field": "a"}}, "c": {"max": 0}}
+    attributes = {
+        "a": {"type": "integer", "min": 0},
+        "b": {"required_if": {"field": "a"}},
+        "c": {"type": "integer", "max": 0},
+    }
     assert list(_messages(attributes, {"a": -1, "c": 1})) == ["a", "b", "c"]
 
 
 def test_messages_fall_back_to_the_key_without_a_name():
-    attributes = {"state": {"required_if": {"field": "country", "equals": True}}, "country": {}}
+    attributes = {
+        "state": {"required_if": {"field": "country", "equals": True}},
+        "country": {"type": "boolean"},
+    }
     assert _messages(attributes, {"country": True}) == {
         "state": "required because country is true"
     }
@@ -653,3 +664,418 @@ def test_get_record_follows_the_stored_status(client, clean_records, stored, pri
         assert record["validation_rule_violations"] == []
     else:
         assert "validation_rule_violations" not in record
+
+
+# ---------------------------------------------------------------------------
+# `min`/`max` on date attributes
+# ---------------------------------------------------------------------------
+
+def _date_rules(**bounds):
+    return {"attributes": {"d": {"name": "Day", "type": "date", **bounds}}}
+
+
+@pytest.mark.parametrize("bound", [date(2026, 1, 1), "2026-01-01"])
+def test_date_min_is_inclusive(bound):
+    cfg = _date_rules(min=bound)
+    assert record_violations(cfg, {"d": datetime(2026, 1, 1)}) == []
+    assert record_violations(cfg, {"d": datetime(2025, 12, 31, 23, 59)}) == [
+        {"attribute": "d", "rule": "min", "message": "must be on or after 2026-01-01"}
+    ]
+
+
+def test_date_max_without_a_time_includes_the_whole_day():
+    cfg = _date_rules(max=date(2026, 12, 31))
+    assert record_violations(cfg, {"d": datetime(2026, 12, 31, 18, 30)}) == []
+    assert record_violations(cfg, {"d": datetime(2027, 1, 1)}) == [
+        {"attribute": "d", "rule": "max", "message": "must be on or before 2026-12-31"}
+    ]
+
+
+def test_date_bound_with_a_time_and_a_timezone_aware_value():
+    cfg = _date_rules(min=datetime(2026, 1, 1, 12, 0))
+    aware = datetime(2026, 1, 1, 11, 0, tzinfo=timezone.utc)
+    assert [v["rule"] for v in record_violations(cfg, {"d": aware})] == ["min"]
+    assert record_violations(cfg, {"d": datetime(2026, 1, 1, 13, 0)}) == []
+
+
+def test_date_bounds_ignore_an_empty_value():
+    cfg = _date_rules(min=date(2026, 1, 1), max=date(2026, 12, 31))
+    assert record_violations(cfg, {"d": None}) == []
+    assert record_violations(cfg, {}) == []
+
+
+def test_date_bounds_through_the_api(client, clean_records):
+    resp = _create(client, review_date="2025-06-01")
+    assert resp.status_code == 422
+    assert resp.json()["validation_rule_violations"] == [
+        {"attribute": "review_date", "rule": "min", "message": "must be on or after 2026-01-01"}
+    ]
+    assert _create(client, review_date="2027-01-01").status_code == 422
+    for day in ("2026-01-01", "2026-12-31"):
+        assert _create(client, review_date=day).json()["_validation_status"] == "valid"
+
+
+def test_date_bounds_flag_an_imported_row(client, clean_records):
+    resp = client.post(
+        "/api/records/test/validation_demo/import",
+        files={"file": ("d.csv", "review_date\n2025-06-01\n2026-06-01\n", "text/csv")},
+    )
+    assert resp.status_code == 200
+    assert [r["_validation_status"] for r in resp.json()["rows"]] == ["invalid", "valid"]
+
+
+@pytest.mark.parametrize("rule", ["min", "max"])
+def test_a_date_bound_that_is_not_a_date_is_warned_about_and_ignored(rule):
+    config = {"schemas": {"test": {"objects": {"widget": _date_rules(**{rule: "soon"})}}}}
+    assert validate_config(config) == []
+    assert rule_warnings(config) == [
+        f"[test.widget.d] {rule} 'soon' is not a date (expected YYYY-MM-DD); the rule is ignored"
+    ]
+    assert record_violations(_date_rules(**{rule: "soon"}), {"d": datetime(2026, 1, 1)}) == []
+
+
+def test_load_config_keeps_date_settings_json_serialisable(tmp_path):
+    """The record pages embed the config as JSON, and YAML reads 2026-01-01 as a date."""
+    path = tmp_path / "config.yaml"
+    path.write_text("""
+minimdm:
+  schemas:
+    test:
+      objects:
+        widget:
+          attributes:
+            d: {type: date, min: 2026-01-01, max: 2026-12-31 12:00:00}
+            n: {required_if: {field: d, equals: 2026-06-01}}
+""")
+    config = load_config(str(path))
+    json.dumps(config)
+    attrs = config["schemas"]["test"]["objects"]["widget"]["attributes"]
+    assert (attrs["d"]["min"], attrs["d"]["max"]) == ("2026-01-01", "2026-12-31T12:00:00")
+    assert validate_config(config) == []
+    assert rule_warnings(config) == []
+
+
+def test_import_template_example_date_is_within_the_bounds():
+    past = {"type": "date", "max": date(2000, 1, 1)}
+    future = {"type": "date", "min": "2999-01-01"}
+    assert _template_example_value("d", past) == "2000-01-01"
+    assert _template_example_value("d", future) == "2999-01-01"
+
+
+# ---------------------------------------------------------------------------
+# Rules on and against `reference:` attributes (stored in `<key>_id`)
+# ---------------------------------------------------------------------------
+
+_LINKS = "/api/records/test/link_demo"
+
+
+def _company(client, code):
+    res = client.post("/api/records/test/company", json={"code": code, "name": code})
+    assert res.status_code == 201, res.text
+    return res.json()["id"]
+
+
+@pytest.fixture
+def companies(client, clean_records):
+    return _company(client, "LINK-A"), _company(client, "LINK-B")
+
+
+def _rules_broken(violations):
+    return {(v["attribute"], v["rule"]) for v in violations}
+
+
+def test_filled_reference_satisfies_required_if(client, companies):
+    owner, backup = companies
+    res = client.post(_LINKS, json={
+        "label": "x", "owner_id": owner, "owner_note": "n", "backup_id": backup,
+    })
+    assert res.status_code == 201, res.text
+    assert res.json()["_validation_status"] == "valid"
+
+
+def test_empty_reference_breaks_required_if(client, companies):
+    res = client.post(_LINKS, json={"label": "x"})
+    assert _rules_broken(res.json()["validation_rule_violations"]) == {("owner", "required_if")}
+
+
+def test_rules_pointing_at_a_reference_see_its_value(client, companies):
+    owner, backup = companies
+    # `owner` filled in: its note is now required.
+    res = client.post(_LINKS, json={"owner_id": owner})
+    assert _rules_broken(res.json()["validation_rule_violations"]) == {
+        ("owner_note", "required_if")
+    }
+    # `owner` empty: `backup` must be empty too.
+    res = client.post(_LINKS, json={"backup_id": backup})
+    assert _rules_broken(res.json()["validation_rule_violations"]) == {
+        ("backup", "forbidden_if_absent")
+    }
+
+
+def test_compare_between_references(client, companies):
+    owner, _ = companies
+    # The same record written in another case is still the same record.
+    res = client.post(_LINKS, json={
+        "owner_id": owner, "owner_note": "n", "backup_id": owner.upper(),
+    })
+    assert res.json()["validation_rule_violations"] == [
+        {"attribute": "backup", "rule": "compare", "message": "must be different from Owner"}
+    ]
+
+
+def test_required_if_equals_on_a_reference():
+    owner = "6f1c2a9e-0000-4000-8000-00000000000a"
+    cfg = {"attributes": {
+        "owner": {"name": "Owner", "reference": "company"},
+        "note": {"name": "Note", "required_if": {"field": "owner", "equals": owner.upper()}},
+    }}
+    assert record_violations(cfg, {"owner_id": uuid.UUID(owner)}) == [
+        {"attribute": "note", "rule": "required_if",
+         "message": "required because of the selected Owner"}
+    ]
+    assert record_violations(cfg, {"owner_id": str(uuid.uuid4())}) == []
+
+
+def test_reference_rules_on_the_stored_record(client, companies):
+    """Reading, editing, publishing and reverting all start from database values."""
+    owner, backup = companies
+    rec = client.post(_LINKS, json={
+        "label": "x", "owner_id": owner, "owner_note": "n", "backup_id": backup,
+    }).json()
+    base = f"{_LINKS}/{rec['id']}"
+
+    # Edit: the draft copy mixes database UUIDs with the request's string.
+    res = client.put(base, json={"backup_id": owner})
+    assert _rules_broken(res.json()["validation_rule_violations"]) == {("backup", "compare")}
+
+    res = client.put(base, json={"backup_id": owner},
+                     params={"confirm_validation_override": "true"})
+    draft_id = res.json()["id"]
+    shown = client.get(f"{_LINKS}/{draft_id}").json()
+    assert _rules_broken(shown["validation_rule_violations"]) == {("backup", "compare")}
+
+    assert client.post(f"{_LINKS}/{draft_id}/publish").status_code == 200
+    assert client.get(base).json()["_validation_status"] == "invalid"
+
+    assert client.post(f"{base}/revert/1").status_code == 200
+    assert client.get(base).json()["_validation_status"] == "valid"
+
+
+def test_reference_rules_on_import_upsert_and_inbound(client, companies, inbound_key):
+    owner, backup = companies
+    csv = f"label,owner_id,owner_note,backup_id\nimp,{owner},n,{backup}\n"
+    res = client.post(f"{_LINKS}/import", files={"file": ("l.csv", csv, "text/csv")})
+    assert res.json()["rows"][0]["_validation_status"] == "valid"
+
+    res = client.post(
+        f"{_LINKS}/import",
+        params={"upsert_key": "label"},
+        files={"file": ("l.csv", f"label,backup_id\nimp,{owner}\n", "text/csv")},
+    )
+    assert res.json()["rows"][0]["_validation_status"] == "invalid"
+
+    res = client.post(f"{_LINKS}/import", files={"file": ("l.csv", csv.replace("imp", "in"),
+                                                          "text/csv")})
+    assert res.status_code == 200
+    res = client.post(
+        "/api/inbound/test/link_demo",
+        json={"erp_id": "ERP-L1", "title": "in"},
+        headers={"X-Api-Key": inbound_key},
+    )
+    assert res.status_code == 200, res.text  # matched on `label`, so an update
+    draft = client.get(f"{_LINKS}/{res.json()['id']}").json()
+    assert draft["owner_id"] == owner
+    assert draft["_validation_status"] == "valid"
+
+
+@pytest.mark.parametrize("attr, expected", [
+    ({"reference": "company", "min": 1}, "min does not apply to reference attributes"),
+    ({"reference": "company", "max": 1}, "max does not apply to reference attributes"),
+    ({"reference": "company", "char_class": "alnum"},
+     "char_class does not apply to reference attributes"),
+    ({"reference": "company", "compare": {"op": "gt", "field": "other"}},
+     "compare.op 'gt' does not apply to reference attributes (use eq or ne)"),
+    ({"reference": "company", "compare": {"op": "eq", "field": "text"}},
+     "compare.field 'text' has an incompatible type"),
+    ({"type": "string", "compare": {"op": "eq", "field": "other"}},
+     "compare.field 'other' has an incompatible type"),
+])
+def test_rules_a_reference_cannot_follow_are_warned_about(attr, expected):
+    config = {"schemas": {"test": {"objects": {
+        "company": {"attributes": {}},
+        "widget": {"attributes": {
+            "subject": attr,
+            "other": {"reference": "company"},
+            "text": {"type": "string"},
+        }},
+    }}}}
+    assert validate_config(config) == []
+    warnings = rule_warnings(config)
+    assert len(warnings) == 1 and expected in warnings[0], warnings
+
+
+# ---------------------------------------------------------------------------
+# `required_if.equals` is read as the type of the column it is compared with
+# ---------------------------------------------------------------------------
+
+def _equals_rule(field_type, expected):
+    return {"attributes": {
+        "f": {"name": "F", "type": field_type},
+        "n": {"name": "N", "required_if": {"field": "f", "equals": expected}},
+    }}
+
+
+@pytest.mark.parametrize("field_type, expected, stored", [
+    ("date", "2026-06-01", datetime(2026, 6, 1)),
+    ("date", "2026-06-01", datetime(2026, 6, 1, 15, 30)),  # no time set: the whole day
+    ("date", date(2026, 6, 1), datetime(2026, 6, 1)),  # config not run through load_config
+    ("date", "2026-06-01T15:30:00", datetime(2026, 6, 1, 15, 30)),
+    ("date", "2026-06-01T15:30:00", datetime(2026, 6, 1, 15, 30, tzinfo=timezone.utc)),
+    ("numeric", 0.7, Decimal("0.70")),
+    ("numeric", "5", Decimal("5")),
+    ("integer", "5", 5),
+    ("boolean", "true", True),
+    ("boolean", False, False),
+    ("string", 1, "1"),
+    ("string", "1", 1),  # a JSON number sent to a string attribute
+])
+def test_required_if_equals_matches_the_column_type(field_type, expected, stored):
+    cfg = _equals_rule(field_type, expected)
+    assert rule_warnings({"schemas": {"s": {"objects": {"o": cfg}}}}) == []
+    assert [v["attribute"] for v in record_violations(cfg, {"f": stored})] == ["n"]
+
+
+@pytest.mark.parametrize("field_type, expected, stored", [
+    ("date", "2026-06-01", datetime(2026, 6, 2)),
+    ("date", "2026-06-01T15:30:00", datetime(2026, 6, 1, 15, 31)),
+    ("date", "2026-06-01", None),
+    ("numeric", 0.7, Decimal("0.71")),
+    ("boolean", "false", True),
+])
+def test_required_if_equals_another_value(field_type, expected, stored):
+    assert record_violations(_equals_rule(field_type, expected), {"f": stored}) == []
+
+
+@pytest.mark.parametrize("field_type, expected", [
+    ("date", "June"), ("integer", "five"), ("boolean", "maybe"), ("string", True),
+])
+def test_required_if_equals_that_can_never_match_is_warned_about(field_type, expected):
+    cfg = _equals_rule(field_type, expected)
+    warnings = rule_warnings({"schemas": {"s": {"objects": {"o": cfg}}}})
+    assert len(warnings) == 1 and "can never match" in warnings[0], warnings
+    assert record_violations(cfg, {"f": None}) == []
+
+
+def test_required_if_equals_date_through_the_api(client, clean_records):
+    """The value the API coerces and the one read back from the database both match."""
+    cfg = {"attributes": {
+        "start_date": {"type": "date"},
+        "n": {"required_if": {"field": "start_date", "equals": "2026-06-01"}},
+    }}
+    rec = _create(client, start_date="2026-06-01").json()
+    stored = client.get(f"/api/records/test/validation_demo/{rec['id']}").json()["start_date"]
+    for value in (datetime.fromisoformat("2026-06-01"), datetime.fromisoformat(stored)):
+        assert [v["attribute"] for v in record_violations(cfg, {"start_date": value})] == ["n"]
+
+
+# ---------------------------------------------------------------------------
+# Number bounds
+# ---------------------------------------------------------------------------
+
+def _number_rules(**bounds):
+    return {"attributes": {"n": {"name": "N", "type": "numeric", **bounds}}}
+
+
+def test_quoted_number_bounds_work():
+    cfg = _number_rules(min="0", max="10")
+    assert [v["message"] for v in record_violations(cfg, {"n": Decimal("-1")})] == [
+        "must be at least 0"
+    ]
+    assert [v["message"] for v in record_violations(cfg, {"n": 11})] == ["must be at most 10"]
+    assert record_violations(cfg, {"n": Decimal("5")}) == []
+
+
+@pytest.mark.parametrize("bound", [0.1, 0.7, "0.7"])
+def test_a_fractional_bound_accepts_the_bound_itself(bound):
+    """Decimal("0.7") is larger than the float 0.7, so they must not be compared as such."""
+    exact = Decimal(str(bound))
+    assert record_violations(_number_rules(min=bound, max=bound), {"n": exact}) == []
+
+
+def test_not_a_number_breaks_a_bound_instead_of_raising():
+    assert [v["rule"] for v in record_violations(_number_rules(min=0), {"n": Decimal("NaN")})] == [
+        "min"
+    ]
+
+
+@pytest.mark.parametrize("attr, expected", [
+    ({"type": "numeric", "min": "none"}, "min 'none' is not a number"),
+    ({"type": "integer", "max": True}, "max 'True' is not a number"),
+    ({"type": "string", "min": 3}, "min '3' cannot be compared with text"),
+])
+def test_an_unusable_bound_is_warned_about(attr, expected):
+    cfg = {"schemas": {"s": {"objects": {"o": {"attributes": {"n": attr}}}}}}
+    warnings = rule_warnings(cfg)
+    assert len(warnings) == 1 and expected in warnings[0], warnings
+
+
+@pytest.mark.parametrize("attr, expected", [
+    ({"type": "integer", "min": "3"}, 3),
+    ({"type": "integer", "min": 0.5}, 1),
+    ({"type": "integer", "max": "-2.5"}, -3),
+    ({"type": "numeric", "min": "0.5"}, 0.5),
+    ({"type": "integer", "min": "none"}, 1),
+])
+def test_import_template_example_number_is_within_the_bounds(attr, expected):
+    assert _template_example_value("n", attr) == expected
+
+
+# ---------------------------------------------------------------------------
+# A rule that cannot work is ignored; it never breaks a save or the config load
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("broken", [
+    {"compare": {"field": "b", "op": "bogus"}},
+    {"compare": {"field": "b"}},
+    {"compare": "b"},
+    {"compare": {"field": ["b"], "op": "gt"}},
+    {"required_if": {"equals": "x"}},
+    {"required_if": "b"},
+    {"required_if": {"field": "missing"}},
+    {"forbidden_if_absent": "missing"},
+    {"forbidden_if_absent": ["b"]},
+    {"char_class": "digits"},
+    {"char_class": ["alpha"]},
+])
+def test_a_broken_rule_is_ignored_and_the_others_still_apply(broken):
+    cfg = {"attributes": {"a": {"name": "A", **broken}, "b": {"name": "B", "char_class": "alpha"}}}
+    assert len(rule_warnings({"schemas": {"s": {"objects": {"o": cfg}}}})) == 1
+    violations = record_violations(cfg, {"a": "1-2", "b": "3"})
+    assert [(v["attribute"], v["rule"]) for v in violations] == [("b", "char_class")]
+
+
+def test_reload_returns_rule_warnings(monkeypatch, tmp_path):
+    """The reload endpoint is called directly so the app under test keeps its config."""
+    path = tmp_path / "config.yaml"
+    path.write_text("""
+minimdm:
+  schemas:
+    s:
+      objects:
+        o:
+          attributes:
+            n: {type: integer, min: none}
+""")
+    synced = []
+    monkeypatch.setattr(schemas_api.settings, "config_file", str(path))
+    monkeypatch.setattr(schemas_api.duplicates_svc, "start_auto_rescan", lambda *a, **k: None)
+    request = SimpleNamespace(
+        state=SimpleNamespace(current_user={"is_admin": True}),
+        app=SimpleNamespace(state=SimpleNamespace(
+            table_manager=SimpleNamespace(engine=None, sync_schema=synced.append),
+        )),
+    )
+    result = schemas_api.reload_config(request)
+    assert result["status"] == "ok"
+    assert result["warnings"] == ["[s.o.n] min 'none' is not a number; the rule is ignored"]
+    assert len(synced) == 1

@@ -1,10 +1,13 @@
 import ipaddress
 import json
 import re
+from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
 
 import yaml
+
+from app.core.validation import check_rules
 
 _PRIVATE_NETS = [
     ipaddress.ip_network(n) for n in (
@@ -22,19 +25,6 @@ def _is_private_ip(host: str) -> bool:
         return False  # hostname, not an IP literal — checked at config load time only
 
 _IDENTIFIER_RE = re.compile(r'[a-zA-Z_][a-zA-Z0-9_]*')
-
-# Attribute types that can be meaningfully compared with each other (`compare`)
-# or that hold text (`char_class`).
-_TYPE_GROUPS = {
-    "integer": "number",
-    "numeric": "number",
-    "date": "date",
-    "string": "text",
-    "text": "text",
-    "email": "text",
-    "boolean": "boolean",
-}
-
 
 # Duplicate-detection config (see `duplicates:` in the example config).
 DUPLICATE_NORMALIZERS = ("text", "digits")
@@ -85,6 +75,20 @@ def _parse_inbound_sources(raw_list: list) -> list:
             _validate_identifier(match_key, "inbound_sources.match_key")
         sources.append({"name": name, "field_map": dict(field_map), "match_key": match_key})
     return sources
+
+
+def _dates_as_text(value):
+    """Turn the dates YAML makes of unquoted values into ISO 8601 strings.
+
+    The pages embed the object config as JSON, which has no date type.
+    """
+    if isinstance(value, date):  # also true for datetime
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: _dates_as_text(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_dates_as_text(v) for v in value]
+    return value
 
 
 def _parse_duplicates(raw, context: str) -> dict:
@@ -179,12 +183,12 @@ def _normalize(raw: dict) -> dict:
                     "required": bool(attr_body.get("required", False)),
                     "unique": bool(attr_body.get("unique", False)),
                     "reference": attr_body.get("reference"),
-                    "min": attr_body.get("min"),
-                    "max": attr_body.get("max"),
-                    "char_class": attr_body.get("char_class"),
-                    "required_if": attr_body.get("required_if"),
-                    "forbidden_if_absent": attr_body.get("forbidden_if_absent"),
-                    "compare": attr_body.get("compare"),
+                    "min": _dates_as_text(attr_body.get("min")),
+                    "max": _dates_as_text(attr_body.get("max")),
+                    "char_class": _dates_as_text(attr_body.get("char_class")),
+                    "required_if": _dates_as_text(attr_body.get("required_if")),
+                    "forbidden_if_absent": _dates_as_text(attr_body.get("forbidden_if_absent")),
+                    "compare": _dates_as_text(attr_body.get("compare")),
                 }
 
             objects[obj_key] = {
@@ -274,8 +278,24 @@ def _duplicate_errors(schema_name: str, obj_key: str, obj_body: dict) -> list[st
     return errors
 
 
+def rule_warnings(config: dict) -> list[str]:
+    """Describe the validation rules that cannot work and are therefore ignored.
+
+    These are not errors: the config still loads, unlike with `validate_config`.
+    """
+    return [
+        f"[{schema_name}.{obj_key}.{attr_key}] {problem}; the rule is ignored"
+        for schema_name, schema_body in config.get("schemas", {}).items()
+        for obj_key, obj_body in schema_body.get("objects", {}).items()
+        for attr_key, problem in check_rules(obj_body)[1]
+    ]
+
+
 def validate_config(config: dict) -> list[str]:
-    """Validate config references and return a list of error strings (empty = valid)."""
+    """Validate config references and return a list of error strings (empty = valid).
+
+    Validation rules are not checked here, see `rule_warnings`.
+    """
     errors = []
     schemas = config.get("schemas", {})
 
@@ -303,59 +323,6 @@ def validate_config(config: dict) -> list[str]:
                     errors.append(
                         f"[{schema_name}.{obj_key}.{attr_key}]"
                         f" reference '{ref}' not found in schema"
-                    )
-
-                required_if = attr_body.get("required_if")
-                if required_if and required_if.get("field") not in attrs:
-                    errors.append(
-                        f"[{schema_name}.{obj_key}.{attr_key}]"
-                        f" required_if.field '{required_if.get('field')}' not found in attributes"
-                    )
-
-                forbidden_if_absent = attr_body.get("forbidden_if_absent")
-                if forbidden_if_absent and forbidden_if_absent not in attrs:
-                    errors.append(
-                        f"[{schema_name}.{obj_key}.{attr_key}]"
-                        f" forbidden_if_absent '{forbidden_if_absent}' not found in attributes"
-                    )
-
-                compare = attr_body.get("compare")
-                if compare:
-                    if compare.get("field") not in attrs:
-                        errors.append(
-                            f"[{schema_name}.{obj_key}.{attr_key}]"
-                            f" compare.field '{compare.get('field')}' not found in attributes"
-                        )
-                    if compare.get("op") not in ("gt", "gte", "lt", "lte", "eq", "ne"):
-                        errors.append(
-                            f"[{schema_name}.{obj_key}.{attr_key}]"
-                            f" compare.op '{compare.get('op')}' is invalid"
-                            " (must be gt, gte, lt, lte, eq, or ne)"
-                        )
-                    other = attrs.get(compare.get("field"))
-                    if other is not None:
-                        own_group = _TYPE_GROUPS.get(attr_body.get("type", "string"))
-                        other_group = _TYPE_GROUPS.get(other.get("type", "string"))
-                        if own_group != other_group:
-                            errors.append(
-                                f"[{schema_name}.{obj_key}.{attr_key}]"
-                                f" compare.field '{compare.get('field')}' has an incompatible"
-                                f" type ('{other.get('type', 'string')}' vs"
-                                f" '{attr_body.get('type', 'string')}')"
-                            )
-
-                char_class = attr_body.get("char_class")
-                if char_class is not None and char_class not in ("alpha", "alnum"):
-                    errors.append(
-                        f"[{schema_name}.{obj_key}.{attr_key}]"
-                        f" char_class '{char_class}' is invalid (must be alpha or alnum)"
-                    )
-                if char_class is not None and _TYPE_GROUPS.get(
-                    attr_body.get("type", "string")
-                ) != "text":
-                    errors.append(
-                        f"[{schema_name}.{obj_key}.{attr_key}]"
-                        f" char_class only applies to string, text, or email attributes"
                     )
 
             errors.extend(_duplicate_errors(schema_name, obj_key, obj_body))

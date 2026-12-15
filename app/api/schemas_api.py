@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request
@@ -12,8 +13,9 @@ from app.core.permissions import (
     get_user_permissions,
     require_schema_access,
 )
-from app.core.schema_loader import load_config, validate_config
+from app.core.schema_loader import load_config, rule_warnings, validate_config
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -113,7 +115,10 @@ def reload_config(request: Request):
     request.app.state.app_config = config
     duplicates_svc.start_auto_rescan(tm.engine, config, trigger="config_reload")
 
-    return {"status": "ok", "message": "Config reloaded successfully"}
+    warnings = rule_warnings(config)
+    for warning in warnings:
+        logger.warning("Config warning: %s", warning)
+    return {"status": "ok", "message": "Config reloaded successfully", "warnings": warnings}
 
 
 @router.get("/config")

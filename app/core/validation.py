@@ -6,6 +6,18 @@ their own. `record_violations()` is a pure computation: it returns a list of
 violations for the caller to act on (require confirmation, flag an import row,
 etc.) and never raises.
 
+Rules name attributes by their config key, but a `reference:` attribute is stored
+in the column `<key>_id`. `_by_attribute_key()` bridges the two, so callers pass a
+record keyed by column name, as it is written to the database.
+
+`min`/`max` on number and date attributes are also checked in plain Python:
+Cerberus silently passes a comparison that raises TypeError (datetime against
+date, a number against a quoted bound), and comparing a Decimal with a float
+bound such as 0.7 gets the boundary value wrong.
+
+A rule that cannot work never stops the config from loading. `check_rules()`
+reports it, and `record_violations()` ignores it.
+
 Two Cerberus quirks shaped this module's shape:
 
 - `dependencies` + `required` does not implement "required only if condition X
@@ -26,8 +38,9 @@ Two Cerberus quirks shaped this module's shape:
 
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from cerberus import Validator
 
@@ -53,11 +66,30 @@ _COMPARE_DATE_WORDS = {"gt": "after", "gte": "on or after", "lt": "before", "lte
 
 _CHAR_CLASS_WORDS = {"alpha": "letters", "alnum": "letters and digits"}
 
+# Attribute types that can be meaningfully compared with each other (`compare`)
+# or that hold text (`char_class`).
+TYPE_GROUPS = {
+    "integer": "number",
+    "numeric": "number",
+    "date": "date",
+    "string": "text",
+    "text": "text",
+    "email": "text",
+    "boolean": "boolean",
+}
+
+_TRUE_WORDS = ("true", "1", "yes", "t")
+_FALSE_WORDS = ("false", "0", "no", "f")
+
 
 def _column_name(obj_config: dict, key: str) -> str:
     """The attribute's configured display name, or its key when it has none."""
     attr = (obj_config.get("attributes") or {}).get(key) or {}
     return attr.get("name") or key
+
+
+def _is_reference(obj_config: dict, key: str) -> bool:
+    return bool(((obj_config.get("attributes") or {}).get(key) or {}).get("reference"))
 
 
 def _format_value(value) -> str:
@@ -89,6 +121,220 @@ def _comparable(a, b):
             a = a if a.tzinfo else a.replace(tzinfo=timezone.utc)
             b = b if b.tzinfo else b.replace(tzinfo=timezone.utc)
     return a, b
+
+
+def parse_date_bound(value) -> date | None:
+    """Read a `min`/`max` setting of a date attribute, or None if it is not a date.
+
+    YAML gives a `date` or `datetime` for an unquoted value; a quoted value or a
+    JSON config gives an ISO 8601 string.
+    """
+    if isinstance(value, date):  # also true for datetime
+        return value
+    if isinstance(value, str):
+        for parse in (date.fromisoformat, datetime.fromisoformat):
+            try:
+                return parse(value)
+            except ValueError:
+                pass
+    return None
+
+
+def parse_number_bound(value) -> Decimal | None:
+    """Read a number from the config, quoted or not, or None if it is not one.
+
+    Going through `str` keeps 0.7 as 0.7 instead of the nearest binary float.
+    """
+    if isinstance(value, bool):
+        return None
+    try:
+        number = Decimal(str(value).strip())
+    except InvalidOperation:
+        return None
+    return number if number.is_finite() else None
+
+
+def _group(attr: dict) -> str | None:
+    return TYPE_GROUPS.get(attr.get("type", "string"))
+
+
+def _read_as(attr: dict, value):
+    """Read `value` as what `attr`'s column holds, or None if it cannot be that."""
+    if attr.get("reference"):
+        try:
+            return str(uuid.UUID(str(value)))
+        except ValueError:
+            return None
+    group = _group(attr)
+    if group == "date":
+        return parse_date_bound(value)
+    if group == "number":
+        return parse_number_bound(value)
+    if group == "boolean":
+        word = str(value).lower()
+        return True if word in _TRUE_WORDS else False if word in _FALSE_WORDS else None
+    if group == "text":
+        # YAML reads an unquoted yes/no as a boolean, which no text equals.
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            return None
+        return str(value)
+    return value
+
+
+def _equals(attr: dict, actual, expected) -> bool:
+    """Whether a stored or submitted value is the one `required_if.equals` names."""
+    if expected is None:
+        return actual is None
+    if actual in (None, ""):
+        return False
+    wanted, found = _read_as(attr, expected), _read_as(attr, actual)
+    if isinstance(found, datetime):
+        # A date without a time matches any time on that day.
+        if not isinstance(wanted, datetime):
+            found = found.date()
+        found, wanted = _comparable(found, wanted)
+    return wanted is not None and found == wanted
+
+
+def _rule_problem(attributes: dict, attr: dict, rule: str, setting) -> str | None:
+    """Why this rule can never work as configured, or None if it can."""
+    is_reference = bool(attr.get("reference"))
+    group = _group(attr)
+
+    if rule in ("min", "max"):
+        if is_reference:
+            return f"{rule} does not apply to reference attributes"
+        if group == "date" and parse_date_bound(setting) is None:
+            return f"{rule} '{setting}' is not a date (expected YYYY-MM-DD)"
+        if group == "number" and parse_number_bound(setting) is None:
+            return f"{rule} '{setting}' is not a number"
+        if group == "text" and not isinstance(setting, str):
+            return f"{rule} '{setting}' cannot be compared with text"
+
+    elif rule == "char_class":
+        if is_reference:
+            return "char_class does not apply to reference attributes"
+        if setting not in ("alpha", "alnum"):
+            return f"char_class '{setting}' is invalid (must be alpha or alnum)"
+        if group != "text":
+            return "char_class only applies to string, text, or email attributes"
+
+    elif rule == "forbidden_if_absent":
+        if not isinstance(setting, str) or setting not in attributes:
+            return f"forbidden_if_absent '{setting}' not found in attributes"
+
+    elif rule == "required_if":
+        field = setting.get("field") if isinstance(setting, dict) else None
+        if not isinstance(field, str) or field not in attributes:
+            return f"required_if.field '{field}' not found in attributes"
+        expected = setting.get("equals")
+        if expected is not None and _read_as(attributes[field], expected) is None:
+            return f"required_if.equals '{expected}' can never match the values of '{field}'"
+
+    elif rule == "compare":
+        field = setting.get("field") if isinstance(setting, dict) else None
+        if not isinstance(field, str) or field not in attributes:
+            return f"compare.field '{field}' not found in attributes"
+        op = setting.get("op")
+        if not isinstance(op, str) or op not in _COMPARE_OPS:
+            return f"compare.op '{op}' is invalid (must be gt, gte, lt, lte, eq, or ne)"
+        other = attributes[field]
+        if is_reference or other.get("reference"):
+            if not (is_reference and other.get("reference")):
+                return (
+                    f"compare.field '{field}' has an incompatible type"
+                    " (a reference can only be compared with a reference)"
+                )
+            if op not in ("eq", "ne"):
+                return f"compare.op '{op}' does not apply to reference attributes (use eq or ne)"
+        elif group != _group(other):
+            return (
+                f"compare.field '{field}' has an incompatible type"
+                f" ('{other.get('type', 'string')}' vs '{attr.get('type', 'string')}')"
+            )
+    return None
+
+
+def check_rules(obj_config: dict) -> tuple[dict, list[tuple[str, str]]]:
+    """Separate an object's rules that can work from those that cannot.
+
+    Returns the attributes with the unusable rules removed, and one
+    `(attribute key, problem)` pair for each rule that was removed.
+    """
+    attributes = obj_config.get("attributes") or {}
+    usable, problems = {}, []
+    for attr_key, attr in attributes.items():
+        usable[attr_key] = dict(attr)
+        for rule in ("min", "max", "char_class", "required_if", "forbidden_if_absent", "compare"):
+            setting = attr.get(rule)
+            if setting is None:
+                continue
+            problem = _rule_problem(attributes, attr, rule, setting)
+            if problem:
+                problems.append((attr_key, problem))
+                del usable[attr_key][rule]
+    return usable, problems
+
+
+def _canonical_id(value):
+    """One spelling for a referenced record's ID.
+
+    A record read from the database holds a UUID object, a request holds a string
+    in whatever case the client used, and the config holds a string.
+    """
+    if value in (None, ""):
+        return None
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return str(value)
+
+
+def _by_attribute_key(obj_config: dict, document: dict) -> dict:
+    """Return the record with each reference value also under its attribute key."""
+    result = dict(document)
+    for attr_key, attr in (obj_config.get("attributes") or {}).items():
+        if attr.get("reference"):
+            result[attr_key] = _canonical_id(document.get(f"{attr_key}_id"))
+    return result
+
+
+def _bound_violations(obj_config: dict, document: dict) -> list[dict]:
+    """`min`/`max` on number and date attributes."""
+    violations = []
+    for attr_key, attr in (obj_config.get("attributes") or {}).items():
+        group = _group(attr)
+        value = document.get(attr_key)
+        if group not in ("number", "date") or value in (None, ""):
+            continue
+        for rule, is_broken in (("min", lambda v, b: v < b), ("max", lambda v, b: v > b)):
+            if attr.get(rule) is None:
+                continue
+            if group == "number":
+                bound = parse_number_bound(attr[rule])
+                words = "at least" if rule == "min" else "at most"
+                try:
+                    number = Decimal(str(value))
+                except InvalidOperation:
+                    continue
+                broken = number.is_nan() or is_broken(number, bound)
+            else:
+                bound = parse_date_bound(attr[rule])
+                words = "on or after" if rule == "min" else "on or before"
+                if not isinstance(value, datetime):
+                    continue
+                # A bound without a time covers the whole of that day.
+                if isinstance(bound, datetime):
+                    broken = is_broken(*_comparable(value, bound))
+                else:
+                    broken = is_broken(value.date(), bound)
+            if broken:
+                violations.append({
+                    "attribute": attr_key,
+                    "rule": rule,
+                    "message": f"must be {words} {_format_value(bound)}",
+                })
+    return violations
 
 
 class _RuleValidator(Validator):
@@ -135,7 +381,10 @@ class _RuleValidator(Validator):
             return
         op = spec["op"]
         fn = _COMPARE_OPS[op]
-        other = f"{self._name_of(spec['field'])} ({_format_value(other_val)})"
+        other = self._name_of(spec["field"])
+        # A referenced record's ID means nothing to a reader, so leave it out.
+        if not _is_reference(self._config["obj_config"], spec["field"]):
+            other = f"{other} ({_format_value(other_val)})"
         try:
             ok = fn(*_comparable(value, other_val))
         except TypeError:
@@ -165,10 +414,12 @@ def build_cerberus_schema(obj_config: dict) -> dict:
         field_schema: dict = {}
         check_with = []
 
-        if attr.get("min") is not None:
-            field_schema["min"] = attr["min"]
-        if attr.get("max") is not None:
-            field_schema["max"] = attr["max"]
+        # Number and date bounds are checked by `_bound_violations`.
+        if _group(attr) not in ("number", "date"):
+            if attr.get("min") is not None:
+                field_schema["min"] = attr["min"]
+            if attr.get("max") is not None:
+                field_schema["max"] = attr["max"]
         if attr.get("char_class"):
             field_schema["char_class"] = attr["char_class"]
             check_with.append("char_class")
@@ -197,8 +448,14 @@ def _required_if_violations(obj_config: dict, document: dict) -> list[dict]:
         other_val = document.get(rule["field"])
         other = _column_name(obj_config, rule["field"])
         if "equals" in rule:
-            condition_met = other_val == rule["equals"]
-            reason = f"{other} is {_format_value(rule['equals'])}"
+            expected = rule["equals"]
+            other_attr = obj_config["attributes"][rule["field"]]
+            condition_met = _equals(other_attr, other_val, expected)
+            if other_attr.get("reference"):
+                reason = f"of the selected {other}"
+            else:
+                shown = expected if expected is None else _read_as(other_attr, expected)
+                reason = f"{other} is {_format_value(shown)}"
         else:
             condition_met = other_val not in (None, "")
             reason = f"{other} is filled in"
@@ -215,12 +472,16 @@ def _required_if_violations(obj_config: dict, document: dict) -> list[dict]:
 def record_violations(obj_config: dict, document: dict) -> list[dict]:
     """Return `[{"attribute", "rule", "message"}, ...]` for every rule violated.
 
-    `document` must be the full, merged record — existing values for an update,
-    overlaid with the incoming change — not just the fields present in a given
-    request, since cross-field rules (`compare`, `forbidden_if_absent`,
-    `required_if`) need both sides even when only one is being edited.
+    `document` is keyed by column name, and must be the full, merged record —
+    existing values for an update, overlaid with the incoming change — not just the
+    fields present in a given request, since cross-field rules (`compare`,
+    `forbidden_if_absent`, `required_if`) need both sides even when only one is
+    being edited.
     """
+    obj_config = {**obj_config, "attributes": check_rules(obj_config)[0]}
+    document = _by_attribute_key(obj_config, document)
     violations = _required_if_violations(obj_config, document)
+    violations += _bound_violations(obj_config, document)
 
     schema = build_cerberus_schema(obj_config)
     if schema:

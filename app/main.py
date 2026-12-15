@@ -32,7 +32,7 @@ from app.core.permissions import (
     get_publishable_schemas,
     get_user_permissions,
 )
-from app.core.schema_loader import load_config, validate_config
+from app.core.schema_loader import load_config, rule_warnings, validate_config
 from app.core.table_manager import TableManager
 from app.database import engine
 
@@ -102,6 +102,8 @@ async def lifespan(app: FastAPI):
         try:
             config = load_config(str(config_path))
             errors = validate_config(config)
+            for warning in rule_warnings(config):
+                logger.warning("Config warning: %s", warning)
             if errors:
                 for e in errors:
                     logger.warning("Config validation: %s", e)
