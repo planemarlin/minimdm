@@ -136,14 +136,39 @@ Rules are declared as extra keys directly on an attribute, alongside `type`/`req
 | Field must be empty if another field is empty | `forbidden_if_absent: <attr>` | `secondary_ref` may only be set if `primary_ref` is also set |
 | One field's value compared to another | `compare: {op: gt\|gte\|lt\|lte\|eq\|ne, field: <attr>}` | `end_date` must be `gt` `start_date` |
 
+`min`/`max` are inclusive and apply to `integer`, `numeric` and `date` attributes. A number may be
+written with or without quotes. On a `date` attribute, give the bound as `YYYY-MM-DD` (quoted or
+not; in a JSON config, a string): it covers the whole of that day, so `max: 2026-12-31` accepts a
+value at any time on 31 December. A bound with a time (`2026-12-31 12:00:00`) is compared to the
+second.
+
+`required_if` reads `equals` as the type of the column it is compared with, so `equals: 5` and
+`equals: "5"` both match an integer 5, and a date without a time matches any time on that day. On
+a text column, quote words that YAML would otherwise read as true or false (`"yes"`, `"NO"`).
+
+**Reference attributes.** `required_if` and `forbidden_if_absent` work on a `reference:`
+attribute and can point at one, always by the attribute key (`supplier`, not the `supplier_id`
+column). Violations name the attribute key too. In `required_if`, `equals` takes the UUID of the
+referenced record. `compare` works between two references with `eq` or `ne` (for example, a backup
+supplier must differ from the preferred one). `min`, `max`, `char_class`, an ordering `compare`,
+and a `compare` between a reference and a plain value cannot work on a reference.
+
+**Rules that cannot work are ignored with a warning.** A mistake in a rule never stops the config
+from loading: that one rule is skipped, the others apply, and the log gets a line such as
+`Config warning: [products.product.price] min 'none' is not a number; the rule is ignored`.
+`POST /api/config/reload` returns the same texts in `warnings`. This covers a rule pointing at an
+attribute that does not exist, an unknown `compare.op` or `char_class`, a bound or `equals` value
+that does not fit the column's type, and rules on a type they do not apply to. Other config errors,
+such as a `reference:` to a missing object, still stop the config from loading.
+
 `char_class` uses Python's Unicode-aware `str.isalpha()`/`str.isalnum()` — accented letters,
 Cyrillic, CJK, and other non-ASCII scripts are all accepted, only digits/punctuation/symbols are
 rejected for `alpha`, and only punctuation/symbols for `alnum`. It only applies to `string`,
-`text`, and `email` attributes — putting it on any other type is rejected when the config loads.
+`text`, and `email` attributes — on any other type it is ignored with a warning.
 
 `compare` needs both attributes to be the same kind of value: numbers (`integer` and `numeric`
 compare with each other), dates, or text. A `compare` between different kinds (e.g. a `date` and
-an `integer`) is rejected when the config loads, since it could never be evaluated. Dates are
+an `integer`) is ignored with a warning, since it could never be evaluated. Dates are
 stored without a timezone; if a client sends a timezone-aware timestamp (`2026-06-01T00:00:00Z`)
 for one side, the naive side is treated as UTC for the comparison.
 
@@ -678,7 +703,7 @@ The returned `id` is the new draft's UUID. The original active record UUID is un
 | `GET` | `/api/schemas/{schema}` | Get schema details |
 | `GET` | `/api/schemas/{schema}/objects/{obj}` | Get object definition |
 | `GET` | `/api/config` | Get current loaded config (schema definitions only; webhook URLs are excluded). Non-admins only see the schemas they hold a read permission for, same as `GET /api/schemas` |
-| `POST` | `/api/config/reload` | Reload config from disk and sync database schema — **Admin only** |
+| `POST` | `/api/config/reload` | Reload config from disk and sync database schema — **Admin only**. The response lists ignored [validation rules](#validation-rules) in `warnings` |
 | `GET` | `/api/pending-count` | Return `{"total": n}`, the number of pending draft records in schemas where the current user can publish (all schemas for admins; Viewers and Editors always get `0`). Soft-deleted drafts are excluded. Used by the count on the top-bar Pending link, which is shown only to Publishers and Admins |
 | `GET` | `/api/object-counts` | Return record counts per object for every schema the current user can read — used by the sidebar and the home page cards. See [Record counts](#record-counts) |
 

@@ -37,7 +37,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import text
 
-from app.core.schema_loader import _TYPE_GROUPS
+from app.core.validation import TYPE_GROUPS
 
 logger = logging.getLogger(__name__)
 
@@ -97,7 +97,7 @@ def _field_sql(attr_key: str, attr: dict, normalize: str) -> str:
     col = f'"{attr_key}_id"' if reference else f'"{attr_key}"'
     attr_type = attr.get("type", "string")
 
-    if not reference and _TYPE_GROUPS.get(attr_type) == "text":
+    if not reference and TYPE_GROUPS.get(attr_type) == "text":
         if normalize == "digits":
             return f"nullif(regexp_replace({col}, '[^0-9]', '', 'g'), '')"
         return (

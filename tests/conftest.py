@@ -175,6 +175,12 @@ SAMPLE_CONFIG = {
                             "required_if": {"field": "contact_name"},
                         },
                         "approved": {"name": "Approved", "type": "boolean"},
+                        "review_date": {
+                            "name": "Review Date",
+                            "type": "date",
+                            "min": "2026-01-01",
+                            "max": "2026-12-31",
+                        },
                         "primary_ref": {"name": "Primary Ref", "type": "string"},
                         "secondary_ref": {
                             "name": "Secondary Ref",
@@ -192,6 +198,38 @@ SAMPLE_CONFIG = {
                                 "approved_flag": "approved",
                             },
                             "match_key": None,
+                        }
+                    ],
+                },
+                # Validation rules on and against reference columns (stored as `<key>_id`)
+                "link_demo": {
+                    "name": "Link Demo",
+                    "description": "Spec object for validation rules on reference attributes",
+                    "parent": None,
+                    "attributes": {
+                        "label": {"name": "Label", "type": "string"},
+                        "owner": {
+                            "name": "Owner",
+                            "reference": "company",
+                            "required_if": {"field": "label"},
+                        },
+                        "owner_note": {
+                            "name": "Owner Note",
+                            "type": "string",
+                            "required_if": {"field": "owner"},
+                        },
+                        "backup": {
+                            "name": "Backup",
+                            "reference": "company",
+                            "forbidden_if_absent": "owner",
+                            "compare": {"op": "ne", "field": "owner"},
+                        },
+                    },
+                    "inbound_sources": [
+                        {
+                            "name": "test_erp",
+                            "field_map": {"erp_id": "_source_id", "title": "label"},
+                            "match_key": "label",
                         }
                     ],
                 },
@@ -248,6 +286,8 @@ def clean_records(client):
     from app.main import app as fastapi_app
     tm = fastapi_app.state.table_manager
     with tm.engine.connect() as conn:
+        conn.execute(text('DELETE FROM "test"."link_demo_history"'))
+        conn.execute(text('DELETE FROM "test"."link_demo"'))
         conn.execute(text('DELETE FROM "test"."contact_history"'))
         conn.execute(text('DELETE FROM "test"."contact"'))
         conn.execute(text('DELETE FROM "test"."division_history"'))

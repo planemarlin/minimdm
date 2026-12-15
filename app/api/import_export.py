@@ -2,6 +2,7 @@ import csv
 import io
 import json
 import logging
+import math
 import uuid
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -227,20 +228,25 @@ def _template_example_value(attr_key: str, attr: dict):
     attr_type = attr.get("type", "string")
     if attr_type == "boolean":
         return True
-    if attr_type == "integer":
-        if attr.get("min") is not None:
-            return int(attr["min"])
-        if attr.get("max") is not None:
-            return int(attr["max"])
-        return 1
-    if attr_type == "numeric":
-        if attr.get("min") is not None:
-            return attr["min"]
-        if attr.get("max") is not None:
-            return attr["max"]
+    if attr_type in ("integer", "numeric"):
+        # Start at a bound, rounded inwards for an integer. Unusable bounds are skipped.
+        for key, rounded in (("min", math.ceil), ("max", math.floor)):
+            bound = validation_svc.parse_number_bound(attr.get(key))
+            if bound is not None:
+                if attr_type == "integer" or bound == bound.to_integral_value():
+                    return rounded(bound)
+                return float(bound)
         return 1
     if attr_type == "date":
-        return datetime.now(timezone.utc).date().isoformat()
+        example = datetime.now(timezone.utc).date()
+        # Move today's date inside the attribute's bounds, if it falls outside them.
+        for key, pick in (("min", max), ("max", min)):
+            bound = validation_svc.parse_date_bound(attr.get(key))
+            if bound is not None:
+                if isinstance(bound, datetime):
+                    bound = bound.date()
+                example = pick(example, bound)
+        return example.isoformat()
     if attr_type == "email":
         return "example@example.com"
 

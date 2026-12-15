@@ -335,8 +335,10 @@ TEST_DATABASE_URL=postgresql://minimdm:your_password@localhost:5432/minimdm_test
 - A client cannot set `_validation_status` directly in the request body — it's always recomputed
 - Publish never blocks on an invalid record and recomputes `_validation_status` fresh (both the brand-new `requires_draft` draft and the draft-of-an-existing-active-record publish paths)
 - Bulk import (plain, `?upsert_key=` upsert, and inbound webhook push) never hard-fails a row/push over a rule violation, and flags it correctly
-- `validate_config()` rejects a `required_if.field`/`compare.field`/`forbidden_if_absent` pointing at a non-existent attribute, an invalid `compare.op`, and an invalid `char_class`
-- `validate_config()` also rejects a `compare` between incompatible attribute types (integer/numeric are compatible) and a `char_class` on a non-text attribute
+- A rule that cannot work is reported by `rule_warnings()`, ignored by `record_violations()`, and never stops the config from loading: missing attribute references, invalid `compare.op`/`char_class`, incompatible `compare` types (integer/numeric are compatible), bounds and `equals` values that don't fit the column, and rules a `reference` attribute can't follow; `POST /api/config/reload` returns the warnings
+- `min`/`max` on number and date attributes (inclusive bounds, quoted and fractional values, whole-day date bounds) and `required_if.equals` read as the compared column's type
+- Rules on and against `reference` attributes on every write path (create, edit, publish, revert, import, upsert, inbound)
+- A config with unquoted YAML dates loads into JSON-serialisable form, so the pages that embed it still render
 - Revert recomputes `_validation_status` (to `invalid` when restoring rule-violating values and back to `valid`)
 - Inbound push accepts a native JSON boolean and answers 422 (not 500) for a value that can't be coerced to its column type
 - Rules flag but never crash: `compare` across a naive and a timezone-aware date (create and update), `char_class` on a native JSON number for a string attribute, and `record_violations()` on incomparable types all return a violation instead of an uncaught 500
