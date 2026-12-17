@@ -498,3 +498,121 @@ def test_match_key_claim_is_recorded_in_history_and_audit(client, clean_records,
     assert len(claims) == 1
     assert "claimed" in claims[0]["reason"]
     assert claims[0]["user_name"] == "inbound:test_erp"
+
+
+# ---------------------------------------------------------------------------
+# Reference attributes
+# ---------------------------------------------------------------------------
+
+def test_inbound_sets_reference_attribute(client, clean_records, inbound_key):
+    """A field_map target naming a `reference:` attribute must set the reference."""
+    company_id = client.post(
+        "/api/records/test/company", json={"name": "Owner Co", "code": "OWN"}
+    ).json()["id"]
+
+    res = client.post(
+        "/api/inbound/test/link_demo",
+        json={"erp_id": "L1", "title": "Linked", "owner_ref": company_id},
+        headers={"X-Api-Key": inbound_key},
+    )
+
+    assert res.status_code == 201
+    rec = client.get(f"/api/records/test/link_demo/{res.json()['id']}").json()
+    assert rec["owner_id"] == company_id
+
+
+LINK_URL = "/api/inbound/test/link_demo"
+
+
+def _push_link(client, raw_key, **fields):
+    return client.post(
+        LINK_URL, json={"erp_id": "L1", "title": "Linked", **fields},
+        headers={"X-Api-Key": raw_key},
+    )
+
+
+def _company(client, code="OWN"):
+    return client.post("/api/records/test/company", json={"name": code, "code": code}).json()["id"]
+
+
+def test_inbound_reference_update_keeps_and_changes_the_link(client, clean_records, inbound_key):
+    first, second = _company(client, "O1"), _company(client, "O2")
+    created = _push_link(client, inbound_key, owner_ref=first)
+    assert created.status_code == 201
+
+    # A push that leaves the reference out keeps it; one that sends another changes it.
+    kept = _push_link(client, inbound_key, title="Renamed")
+    assert kept.status_code == 200
+    kept_rec = client.get(f"/api/records/test/link_demo/{kept.json()['id']}").json()
+    assert kept_rec["owner_id"] == first
+    changed = _push_link(client, inbound_key, owner_ref=second)
+    rec = client.get(f"/api/records/test/link_demo/{changed.json()['id']}").json()
+    assert rec["owner_id"] == second
+    cleared = _push_link(client, inbound_key, owner_ref=None)
+    cleared_rec = client.get(f"/api/records/test/link_demo/{cleared.json()['id']}").json()
+    assert cleared_rec["owner_id"] is None
+
+
+@pytest.mark.parametrize("bad", ["abc", 7, {"a": 1}, ["x"]])
+def test_inbound_malformed_reference_returns_422(client, clean_records, inbound_key, bad):
+    res = _push_link(client, inbound_key, owner_ref=bad)
+    assert res.status_code == 422
+    assert "UUID" in res.json()["detail"]
+
+
+def test_inbound_unknown_reference_returns_422(client, clean_records, inbound_key):
+    res = _push_link(client, inbound_key, owner_ref="00000000-0000-0000-0000-0000000000aa")
+    assert res.status_code == 422
+    assert "does not exist" in res.json()["detail"]
+
+
+def test_inbound_reference_to_deleted_record_returns_422(client, clean_records, inbound_key):
+    company_id = _company(client)
+    assert client.delete(f"/api/records/test/company/{company_id}").status_code in (200, 204)
+
+    res = _push_link(client, inbound_key, owner_ref=company_id)
+
+    assert res.status_code == 422
+    assert "deleted" in res.json()["detail"]
+
+
+def test_inbound_reference_to_draft_copy_returns_422(client, clean_records, inbound_key):
+    """The id a push answers with for an update is a draft copy; it must not be stored
+    as a reference, because publishing soft-deletes it."""
+    pushed = _post(
+        client, inbound_key, {"erp_id": "E-REF", "company_name": "A", "company_code": "R"}
+    )
+    golden_id = pushed.json()["id"]
+    client.post(f"/api/records/test/company/{golden_id}/publish")
+    copy_id = _post(client, inbound_key, {"erp_id": "E-REF", "company_name": "B"}).json()["id"]
+    assert copy_id != golden_id
+
+    res = _push_link(client, inbound_key, owner_ref=copy_id)
+
+    assert res.status_code == 422
+    assert golden_id in res.json()["detail"]
+    assert _push_link(client, inbound_key, owner_ref=golden_id).status_code == 201
+
+
+def test_inbound_match_key_on_a_reference_claims_the_record(client, clean_records, inbound_key):
+    """match_key may name a reference attribute: the pushed UUID is compared with the column."""
+    from app.main import app as fastapi_app
+
+    company_id = _company(client)
+    existing = client.post(
+        "/api/records/test/link_demo?confirm_validation_override=true",
+        json={"label": "Manual", "owner_id": company_id},
+    ).json()["id"]
+    source = fastapi_app.state.table_manager.get_inbound_sources("test", "link_demo")[0]
+    original = source["match_key"]
+    source["match_key"] = "owner"
+    try:
+        res = _push_link(client, inbound_key, owner_ref=company_id)
+    finally:
+        source["match_key"] = original
+
+    assert res.status_code == 200
+    draft = client.get(f"/api/records/test/link_demo/{res.json()['id']}").json()
+    assert draft["_draft_of_id"] == existing
+    claimed = client.get(f"/api/records/test/link_demo/{existing}").json()
+    assert claimed["_source_id"] == "L1"

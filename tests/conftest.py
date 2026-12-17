@@ -228,7 +228,11 @@ SAMPLE_CONFIG = {
                     "inbound_sources": [
                         {
                             "name": "test_erp",
-                            "field_map": {"erp_id": "_source_id", "title": "label"},
+                            "field_map": {
+                                "erp_id": "_source_id",
+                                "title": "label",
+                                "owner_ref": "owner",
+                            },
                             "match_key": "label",
                         }
                     ],

@@ -128,7 +128,7 @@
 
           <div class="help-card">
             <div class="help-card-title">Source &amp; provenance</div>
-            <p>Records can carry optional provenance: <strong>source system</strong> (e.g. <em>ERP</em>, <em>CRM</em>) and a <strong>source ID</strong> linking to the originating system's identifier. Source systems can also push records directly via the inbound webhook API.</p>
+            <p>Records can carry optional provenance: <strong>source system</strong> (e.g. <em>ERP</em>, <em>CRM</em>) and a <strong>source ID</strong> linking to the originating system's identifier. Source systems can also push records directly via the inbound webhook API; a reference to another object is sent as that record's ID.</p>
           </div>
 
           <div class="help-card">
@@ -143,7 +143,7 @@
 
           <div class="help-card">
             <div class="help-card-title">Import &amp; Export</div>
-            <p>Import from CSV, TSV, or JSON via the Tools menu. <em>Insert only</em> always adds a new record; <em>Upsert on &lt;attribute&gt;</em> updates matching records. Not sure of the column names? Click <em>Need a template?</em> in the import dialog to download one, optionally with an example row. Export the current view via the same menu.</p>
+            <p>Import from CSV, TSV, or JSON via the Tools menu. <em>Insert only</em> always adds a new record; <em>Upsert on &lt;attribute&gt;</em> updates matching records. Not sure of the column names? Click <em>Need a template?</em> in the import dialog to download one, optionally with an example row. Export the current view via the same menu. An export can be edited and imported again: links to a parent or to another object are columns holding the other record's ID.</p>
           </div>
 
           <div class="help-card">

@@ -20,6 +20,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 from sqlalchemy import Boolean, DateTime, Integer, Numeric, func, select
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -561,6 +562,34 @@ def _claim_record(
     )
 
 
+def _check_references_are_live(db, table, values: dict) -> None:
+    """Refuse a reference to a deleted record or to a draft copy (raises ValueError).
+
+    A push answers with the id of the row it wrote, and for an update of a published
+    record that is a draft copy, which publishing soft-deletes. The database still
+    accepts that id, so a sender that stored it would link to a dead record without
+    any error. A reference to an id that does not exist at all is left to the foreign
+    key, which refuses it.
+    """
+    for col in table.c:
+        if not col.foreign_keys or values.get(col.name) is None:
+            continue
+        target = next(iter(col.foreign_keys)).column.table
+        found = db.execute(
+            select(target.c._deleted_at, target.c._draft_of_id)
+            .where(target.c._id == values[col.name])
+        ).first()
+        if found is None:
+            continue
+        name = col.name.removesuffix("_id")
+        if found[0] is not None:
+            raise ValueError(f"'{name}' refers to a record that has been deleted")
+        if found[1] is not None:
+            raise ValueError(
+                f"'{name}' refers to a draft copy; use the id of its golden record, {found[1]}"
+            )
+
+
 def _inbound_upsert(
     db, table, history_table, audit_table, source_name: str, mapped_data: dict,
     reason: str, request, schema: str, obj: str, obj_config: Optional[dict] = None,
@@ -584,7 +613,16 @@ def _inbound_upsert(
     from app.api.objects import _client_ip, _get_username, _integrity_error_message
     obj_config = obj_config or {}
     now = datetime.now(timezone.utc)
+    # A reference attribute `owner` is stored in the column `owner_id`; senders name the
+    # attribute (as validation rules do), so translate before coercing and matching.
+    ref_columns = {
+        key: f"{key}_id"
+        for key, attr in obj_config.get("attributes", {}).items() if attr.get("reference")
+    }
+    mapped_data = {ref_columns.get(k, k): v for k, v in mapped_data.items()}
+    match_key = ref_columns.get(match_key, match_key)
     values = _coerce_row(mapped_data, table)
+    _check_references_are_live(db, table, values)
     values["_source_system"] = source_name
 
     source_id_val = values.get("_source_id")
@@ -601,8 +639,8 @@ def _inbound_upsert(
         ).mappings().first()
 
     # Fallback: match by business key when _source_id lookup missed
-    if existing is None and match_key and match_key in mapped_data:
-        match_val = mapped_data[match_key]
+    if existing is None and match_key and match_key in values:
+        match_val = values[match_key]  # coerced, so a reference is a UUID, not text
         col = getattr(table.c, match_key, None)
         if col is not None and match_val is not None:
             candidates = db.execute(
@@ -828,6 +866,13 @@ def _coerce_value(val, col_type):
             return datetime.fromisoformat(val)
         except (ValueError, TypeError):
             raise ValueError(f"'{val}' is not a valid date (expected ISO 8601, e.g. 2024-03-01)")
+    if isinstance(col_type, PGUUID):
+        from app.api.objects import _parse_uuid
+
+        try:
+            return _parse_uuid(val)
+        except ValueError:
+            raise ValueError(f"'{val}' is not a valid UUID") from None
     return val
 
 
@@ -835,11 +880,17 @@ _IMPORTABLE_SYSTEM_COLS = {"_source_system", "_source_id"}
 
 
 def _coerce_row(row: dict, table) -> dict:
-    """Apply type coercion to all values in a CSV row based on column types."""
+    """Apply type coercion to all values in a CSV row based on column types.
+
+    Accepted columns are the object's own (reference columns included, as `<key>_id`),
+    the parent column `_<parent>_id`, and `_source_system`/`_source_id`.
+    """
     col_types = {c.name: c.type for c in table.c}
     accepted = {
         c.name for c in table.c
-        if not c.name.startswith("_") or c.name in _IMPORTABLE_SYSTEM_COLS
+        if not c.name.startswith("_")
+        or c.name in _IMPORTABLE_SYSTEM_COLS
+        or c.foreign_keys  # the parent column; `_draft_of_id` has no foreign key
     }
     result = {}
     for k, v in row.items():
