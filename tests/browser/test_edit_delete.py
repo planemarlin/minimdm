@@ -131,7 +131,7 @@ def test_delete_with_reason_appears_in_history(logged_in_page, api_client):
 
     # History endpoint works for deleted records — navigate directly.
     logged_in_page.goto(f"/browser/company/{record_id}/history")
-    logged_in_page.wait_for_selector("#history-container .history-list")
+    logged_in_page.wait_for_selector("#history-container .hist-table")
     assert "No longer needed" in logged_in_page.locator("#history-container").inner_text()
 
 
