@@ -685,3 +685,33 @@
 .dup-note { font-size: 12px; color: var(--mdm-mute); }
 .dup-empty { padding: 2rem; text-align: center; color: var(--mdm-mute); }
 .dup-btn-sm { font-size: .78rem; padding: 3px 10px; }
+
+/* ---------- Record history ---------- */
+/* Wide objects scroll sideways inside the table instead of being clipped */
+.mdm-table-wrap.hist-wrap { overflow-x: auto; }
+.hist-table .hist-version { white-space: nowrap; }
+.hist-table .hist-version .mdm-mono { font-weight: 700; }
+.hist-table .hist-current {
+  margin-top: 2px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--mdm-mute);
+}
+/* A value that differs from the version before it: a rounded chip around the value only.
+   The negative margin offsets the padding so the text stays aligned with the other rows. */
+.hist-table .hist-chip {
+  display: inline-block; padding: 2px 8px; margin: -3px -8px;
+  background: var(--mdm-amber-tint); color: var(--mdm-amber-ink);
+  border-radius: 6px; font-weight: 600;
+}
+.hist-table .hist-empty { color: var(--mdm-mute-2); }
+.hist-table .hist-changed-by { white-space: nowrap; }
+.hist-table .hist-time { font-size: 12.5px; color: var(--mdm-ink-2); }
+.hist-table .hist-who { font-size: 12px; color: var(--mdm-mute); margin-top: 2px; }
+.hist-table .hist-revert { font-size: 12px; height: 28px; padding: 0 10px; }
+/* The reason is a second line belonging to the version row above it */
+.hist-table tr.hist-has-reason td { border-bottom: 0; padding-bottom: 4px; }
+.hist-table tr.hist-reason td {
+  padding-top: 0; font-size: 13px; font-style: italic; color: var(--mdm-ink-2);
+}
+.hist-table tr.hist-row--deleted td:not(.hist-version):not(.hist-changed-by):not(.col-actions) {
+  color: var(--mdm-mute); text-decoration: line-through;
+}

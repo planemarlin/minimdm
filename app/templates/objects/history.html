@@ -17,6 +17,7 @@
 <div class="mdm-page-head">
   <div>
     <h1 class="mdm-page-title">Record History</h1>
+    <div class="mdm-page-sub" id="history-page-sub" style="display:none"></div>
   </div>
   <div class="mdm-page-actions">
     <a class="mdm-btn" href="/{{ schema }}/{{ obj }}/{{ record_id }}">
@@ -26,15 +27,8 @@
   </div>
 </div>
 
-<div class="mdm-card">
-  <div class="mdm-card-head">
-    <div class="mdm-card-title">Version history</div>
-  </div>
-  <div class="mdm-card-body" style="padding:0">
-    <div id="history-container">
-      <div style="text-align:center;padding:2rem"><span class="spinner"></span></div>
-    </div>
-  </div>
+<div id="history-container">
+  <div style="text-align:center;padding:2rem"><span class="spinner"></span></div>
 </div>
 {% endblock %}
 

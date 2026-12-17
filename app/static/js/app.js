@@ -1037,70 +1037,109 @@ async function loadHistory(schema, obj, recordId, objConfig, canWrite) {
     container.innerHTML = `<div class="alert alert-error">Failed to load history.</div>`;
     return;
   }
-  const history = await res.json();
+  const history = await res.json();  // newest version first
 
   if (!history.length) {
     container.innerHTML = `<div class="empty-state"><div class="empty-state__icon">📜</div><div class="empty-state__text">No history found.</div></div>`;
     return;
   }
 
-  const actionBadge = (a) => {
-    const cls = { INSERT: "badge-insert", UPDATE: "badge-update", DELETE: "badge-delete", REVERT: "badge-revert" }[a] || "";
-    return `<span class="badge ${cls}">${a}</span>`;
-  };
-
   const { maps: refLabelMaps, names: refObjNames } = await _resolveRefLabels(schema, objConfig || {});
   const userAttrs = Object.entries((objConfig || {}).attributes || {});
 
-  const attrSnapshot = (h) => {
-    const pairs = [];
-    if (objConfig?.parent) {
-      const pid = h[`_${objConfig.parent}_id`];
-      if (pid != null) {
-        const label = refLabelMaps["_parent"]?.[pid] || pid;
-        const parentName = refObjNames["_parent"] || objConfig.parent;
-        pairs.push(`<span><b>${escHtml(parentName)}:</b> ${escHtml(String(label))}</span>`);
-      }
-    }
-    for (const [k, v] of userAttrs) {
-      if (v.reference) {
-        const refId = h[`${k}_id`];
-        if (refId != null) {
-          const label = refLabelMaps[k]?.[refId] || refId;
-          pairs.push(`<span><b>${escHtml(v.name || k)}:</b> ${escHtml(String(label))}</span>`);
-        }
-      } else {
-        const val = h[k];
-        if (val != null) {
-          const displayVal = v.type === "date" ? fmtDateOnly(val) : escHtml(String(val));
-          pairs.push(`<span><b>${escHtml(v.name || k)}:</b> ${displayVal}</span>`);
-        }
-      }
-    }
-    return pairs.length ? `<div class="history-meta__attrs">${pairs.join("")}</div>` : "";
+  // Subtitle: the record's current label and how many versions it has.
+  const sub = document.getElementById("history-page-sub");
+  if (sub) {
+    const firstAttrKey = userAttrs.length ? userAttrs[0][0] : null;
+    const label = firstAttrKey ? history[0][firstAttrKey] : null;
+    const count = `${history.length} version${history.length !== 1 ? "s" : ""}`;
+    sub.innerHTML = (label ? `<span>${escHtml(label)}</span><span class="dot"></span>` : "") + `<span>${count}</span>`;
+    sub.style.display = "";
+  }
+
+  // One column per attribute, in the same order as the record list (parent first).
+  const cols = [];
+  if (objConfig?.parent) {
+    cols.push({ col: `_${objConfig.parent}_id`, head: refObjNames["_parent"] || objConfig.parent, kind: "parent" });
+  }
+  for (const [k, v] of userAttrs) {
+    cols.push(v.reference
+      ? { col: `${k}_id`, head: v.name || k, kind: "ref", key: k }
+      : { col: k, head: v.name || k, kind: "plain", key: k, type: v.type });
+  }
+
+  // What the cell shows, or null for an empty value.
+  const cellText = (c, h) => {
+    const raw = h[c.col];
+    if (raw == null || raw === "") return null;
+    if (c.kind === "parent") return String(refLabelMaps["_parent"]?.[raw] || raw);
+    if (c.kind === "ref") return String(refLabelMaps[c.key]?.[raw] || raw);
+    if (c.type === "date") return fmtDateOnly(raw);
+    return typeof raw === "object" ? JSON.stringify(raw) : String(raw);
+  };
+  // Compare on the stored value (an empty string counts as empty), not the label.
+  const sig = (c, h) => JSON.stringify(h[c.col] === "" ? null : (h[c.col] ?? null));
+
+  const actionPill = (a) => {
+    const tone = { INSERT: "green", UPDATE: "blue", DELETE: "red", REVERT: "amber", PUBLISH: "green", RETIRE: "slate" }[a] || "slate";
+    return `<span class="mdm-pill mdm-pill-${tone}">${escHtml(a)}</span>`;
   };
 
-  const rows = history.map((h) => `<li class="history-item">
-    <div class="history-meta">
-      <div class="history-meta__version">${actionBadge(h._action)} Version ${h._version}</div>
-      <div class="history-meta__time">${fmtDate(h._changed_at)}</div>
-      ${h._change_reason ? `<div class="history-meta__reason">Reason: ${escHtml(h._change_reason)}</div>` : ""}
-      ${h._changed_by ? `<div class="history-meta__time">By: ${escHtml(h._changed_by)}</div>` : ""}
-      ${h._source_system ? `<div class="history-meta__time">Source: ${escHtml(h._source_system)}${h._source_id ? ` / ${escHtml(h._source_id)}` : ""}</div>` : ""}
-      ${attrSnapshot(h)}
-    </div>
-    <div>
-      ${canWrite && h._action !== "DELETE" ? `<button class="mdm-btn" style="font-size:12px;height:28px;padding:0 10px"
-        title="Restore this record to the values shown in this version."
-        onclick="revertToVersion('${schema}','${obj}','${recordId}',${h._version},${!!objConfig.require_change_reason})">Revert</button>` : ""}
-    </div>
-  </li>`).join("");
+  const requireReason = !!(objConfig && objConfig.require_change_reason);
+  const colSpan = cols.length + 4;
 
-  container.innerHTML = `<ul class="history-list">${rows}</ul>`;
+  const rows = history.map((h, i) => {
+    const prev = history[i + 1];       // the next older version
+    const isCurrent = i === 0;
+    const isDelete = h._action === "DELETE";
+
+    const cells = cols.map((c) => {
+      const text = cellText(c, h);
+      const changed = !!prev && !isDelete && sig(c, h) !== sig(c, prev);
+      const mono = c.kind === "plain" && _isIdentifier(c.key) ? " mdm-mono" : "";
+      const cls = ((changed ? "hist-changed" : "") + mono).trim();
+      const title = changed ? ` title="Changed in this version"` : "";
+      const inner = text == null ? `<span class="hist-empty">—</span>` : escHtml(text);
+      const body = changed ? `<span class="hist-chip">${inner}</span>` : inner;
+      return `<td${cls ? ` class="${cls}"` : ""}${title}>${body}</td>`;
+    }).join("");
+
+    const who = [
+      h._changed_by,
+      h._source_system ? `${h._source_system}${h._source_id ? ` / ${h._source_id}` : ""}` : null,
+    ].filter(Boolean).map(escHtml).join(" · ");
+
+    const revert = canWrite && !isDelete && !isCurrent
+      ? `<button class="mdm-btn hist-revert" title="Restore this record to the values shown in this version."
+           onclick="revertToVersion('${schema}','${obj}','${recordId}',${h._version},${requireReason})">Revert</button>`
+      : "";
+
+    const hasReason = !!h._change_reason;
+    const rowCls = ["no-hover", isDelete ? "hist-row--deleted" : "", hasReason ? "hist-has-reason" : ""].filter(Boolean).join(" ");
+    const main = `<tr class="${rowCls}">
+      <td class="hist-version"><span class="mdm-mono">v${escHtml(h._version)}</span>${isCurrent ? `<div class="hist-current">Current</div>` : ""}</td>
+      <td>${actionPill(h._action)}</td>
+      ${cells}
+      <td class="hist-changed-by"><div class="mdm-mono hist-time">${fmtDate(h._changed_at)}</div>${who ? `<div class="hist-who">${who}</div>` : ""}</td>
+      <td class="col-actions">${revert}</td>
+    </tr>`;
+    const reasonRow = hasReason
+      ? `<tr class="no-hover hist-reason"><td colspan="${colSpan}">“${escHtml(h._change_reason)}”</td></tr>`
+      : "";
+    return main + reasonRow;
+  }).join("");
+
+  const head = `<th>VERSION</th><th>ACTION</th>`
+    + cols.map((c) => `<th>${escHtml(String(c.head).toUpperCase())}</th>`).join("")
+    + `<th>CHANGED</th><th class="col-actions"></th>`;
+
+  container.innerHTML = `<div class="mdm-table-wrap hist-wrap"><table class="mdm-table hist-table">
+    <thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 async function revertToVersion(schema, obj, recordId, version, requireReason = false) {
-  const reason = prompt(`Revert to version ${version}? Enter reason (${requireReason ? "required" : "optional"}):`) ?? "";
+  // prompt() returns null when the user cancels; an empty string is "OK with no reason".
+  const reason = prompt(`Revert to version ${version}? Enter reason (${requireReason ? "required" : "optional"}):`);
   if (reason === null) return;
   if (requireReason && !reason.trim()) { alert("A reason is required to revert this record."); return; }
   const res = await fetch(

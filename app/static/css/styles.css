@@ -54,9 +54,6 @@
   --mdm-amber-tint: #451a03;
   --mdm-amber-ink: #fcd34d;
 }
-[data-theme="dark"] .badge-insert { background: #14532d; color: #86efac; }
-[data-theme="dark"] .badge-update { background: #1e3a5f; color: #93c5fd; }
-[data-theme="dark"] .badge-revert { background: #422006; color: #fde68a; }
 [data-theme="dark"] .badge-draft { background: #451a03; color: #fcd34d; }
 [data-theme="dark"] .badge-retired { background: #1f2937; color: #9ca3af; }
 [data-theme="dark"] .alert-success { background: #14532d; color: #86efac; border-color: #166534; }
@@ -324,36 +321,8 @@ details[open] > .related-panel__summary::before { transform: rotate(90deg); }
   font-size: .7rem;
   font-weight: 600;
 }
-.badge-insert { background: #dcfce7; color: #15803d; }
-.badge-update { background: #dbeafe; color: #1d4ed8; }
-.badge-delete { background: var(--danger-light); color: var(--danger); }
-.badge-revert { background: #fef9c3; color: #a16207; }
 .badge-draft { background: #fef3c7; color: #92400e; }
 .badge-retired { background: #f3f4f6; color: #6b7280; }
-
-/* ===== History timeline ===== */
-.history-list { list-style: none; }
-.history-item {
-  display: flex;
-  gap: 1rem;
-  padding: .75rem 1.25rem;
-  border-bottom: 1px solid var(--border);
-  align-items: flex-start;
-}
-.history-item:last-child { border-bottom: none; }
-.history-meta { flex: 1; min-width: 0; }
-.history-meta__version { font-weight: 700; font-size: .875rem; }
-.history-meta__time { font-size: .78rem; color: var(--text-muted); }
-.history-meta__reason { font-size: .78rem; color: var(--text-muted); font-style: italic; }
-.history-meta__attrs {
-  font-size: .78rem;
-  color: var(--text-muted);
-  margin-top: .3rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: .15rem .75rem;
-}
-.history-meta__attrs span { white-space: nowrap; }
 
 /* ===== Pagination ===== */
 .pagination {
