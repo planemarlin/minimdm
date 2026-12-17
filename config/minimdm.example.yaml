@@ -163,6 +163,10 @@ minimdm:
         #                                    # try matching on this attribute; if exactly one
         #                                    # record matches, it is claimed (_source_id stamped
         #                                    # on it) and future pushes use the primary path
+        #
+        # An attribute with `reference:` can be a field_map target too, named by its
+        # attribute key; the sender sends the _id (UUID) of the referenced record:
+        #         owner_uuid: owner            # `owner` has reference: <object>
 
     # --- Demo schema ---
     # A fuller example showing more attribute types and a customer object.

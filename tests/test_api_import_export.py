@@ -674,3 +674,51 @@ def test_json_import_accepts_native_boolean(client):
     by_code = {r["code"]: r for r in listing}
     assert by_code["JB01"]["approved"] is True
     assert by_code["JB02"]["approved"] is False
+
+
+# ---------------------------------------------------------------------------
+# Parent and reference columns
+# ---------------------------------------------------------------------------
+
+def _import(client, fmt, content, query=""):
+    return client.post(
+        f"/api/records/test/division/import?format={fmt}{query}",
+        files={"file": (f"data.{fmt}", content.encode())},
+    )
+
+
+@pytest.mark.parametrize("fmt", ["csv", "json"])
+def test_export_then_import_keeps_the_parent_link(client, fmt):
+    parent_id = client.post("/api/records/test/company", json={"code": "P1"}).json()["id"]
+    client.post("/api/records/test/division", json={"code": "D1", "_company_id": parent_id})
+    exported = client.get(f"/api/records/test/division/export?format={fmt}").text
+    client.delete(
+        f"/api/records/test/division/"
+        f"{client.get('/api/records/test/division').json()['records'][0]['_id']}"
+    )
+
+    res = _import(client, fmt, exported)
+
+    assert res.status_code == 200
+    assert [r["_company_id"] for r in res.json()["rows"]] == [parent_id]
+
+
+def test_upsert_sets_the_parent_of_a_new_record(client):
+    parent_id = client.post("/api/records/test/company", json={"code": "P2"}).json()["id"]
+    res = _import(client, "json", json.dumps([{"code": "D2", "_company_id": parent_id}]),
+                  "&upsert_key=code")
+    assert res.json()["rows"][0]["_company_id"] == parent_id
+
+
+def test_import_row_with_malformed_parent_or_reference_fails_that_row(client):
+    res = _import(client, "json", json.dumps([{"code": "D3", "_company_id": "abc"}]))
+    assert res.status_code == 422
+    assert "not a valid UUID" in json.dumps(res.json())
+
+    res = client.post(
+        "/api/records/test/contact/import?format=json&strict=false",
+        files={"file": ("c.json", json.dumps(
+            [{"name": "bad", "company_id": "abc"}, {"name": "good"}]).encode())},
+    )
+    assert res.json()["inserted"] == 1
+    assert res.json()["errors"][0]["row"] == 1

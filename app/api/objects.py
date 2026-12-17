@@ -6,6 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import Boolean, DateTime, Integer, Numeric, String, func, or_, select
+from sqlalchemy.dialects.postgresql import UUID as PGUUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -1153,6 +1154,16 @@ class _TypeCoercionError(ValueError):
         super().__init__(message)
 
 
+def _parse_uuid(value) -> uuid.UUID:
+    """A UUID from its text form. Raises ValueError for anything else (a number, an
+    object, a malformed string), which the database would answer with a 500."""
+    if isinstance(value, uuid.UUID):
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"{value!r} is not a UUID")
+    return uuid.UUID(value)
+
+
 def _filter_columns(body: dict, table) -> dict:
     """Keep only keys that map to writable table columns and coerce to the right type.
 
@@ -1185,6 +1196,11 @@ def _filter_columns(body: dict, table) -> dict:
                 result[k] = Decimal(str(v))
             except InvalidOperation:
                 raise _TypeCoercionError(k, f"'{v}' is not a valid number for '{k}'") from None
+        elif isinstance(col_type, PGUUID):
+            try:
+                result[k] = _parse_uuid(v)
+            except ValueError:
+                raise _TypeCoercionError(k, f"'{v}' is not a valid UUID for '{k}'") from None
         elif isinstance(col_type, DateTime):
             if isinstance(v, str):
                 try:

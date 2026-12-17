@@ -81,7 +81,7 @@ Setting `parent: <object_key>` adds a `_{parent}_id` UUID column to the table. U
 
 ### Cross-Object References
 
-Use `reference: <object_key>` instead of `type` to create a foreign-key style link. The column stored is `{attribute_key}_id` (UUID). The UI renders a dropdown populated from the referenced object.
+Use `reference: <object_key>` instead of `type` to create a foreign-key style link. The column stored is `{attribute_key}_id` (UUID). The UI renders a dropdown populated from the referenced object. Bulk import and export use that column name (`owner_id`); an inbound source names the attribute (`owner`), see [Inbound Sources](#inbound-sources). In both, the value is the `_id` of the referenced record.
 
 ### Object-Level Flags
 
@@ -457,7 +457,8 @@ objects:
 
 **Rules:**
 - At least one `field_map` entry must map to `_source_id`. Without a stable source identifier, upsert matching is impossible and the config will be rejected at startup.
-- `field_map` values may be any attribute key defined on the object, or `_source_id`. System columns other than `_source_id` cannot be targeted.
+- `field_map` values may be any attribute key defined on the object, or `_source_id`. System columns other than `_source_id` cannot be targeted, and neither can the parent column.
+- **Reference attributes.** A `field_map` target (and `match_key`) may be an attribute with `reference:`, named by its attribute key (`owner`, not `owner_id`). The sender sends the **`_id` (UUID) of the referenced record**. A value that is not a UUID is refused with `422`, as is an id that does not exist (`Referenced record does not exist`), an id of a deleted record, and an id of a **draft copy**. The last one matters: when a push updates a published record, the `id` in the response is the id of a draft copy, which publishing deletes. Use the id of the golden record instead (the `422` message gives it), which is the `id` the push that created the record answered with, or `_id` in the record's API response. A push that leaves the reference out keeps the existing one; an empty value clears it. Looking up the referenced record by a business key instead of its UUID is not supported yet.
 - `match_key` is optional. When set, it must be a user-defined attribute key (not `_source_id`). Using a `unique: true` attribute is recommended — it eliminates the ambiguous-match case entirely.
 - Each `name` within an object's `inbound_sources` list must be unique.
 - `name` must be a valid identifier (letters, digits, underscores; must start with a letter or underscore).
@@ -695,6 +696,8 @@ The returned `id` is the new draft's UUID. The original active record UUID is un
 | `GET` | `/api/records/{schema}/{obj}/import-template` | Viewer | Download a blank import template (`?format=csv\|tsv\|json`; `?examples=true` to include one example row) |
 | `POST` | `/api/records/{schema}/{obj}/import` | Editor / Publisher | Import (`?format=csv\|tsv\|json`; optional `?upsert_key=<attr>`; `?initial_state=active\|draft`). Never hard-fails a row over a rule violation — see [Validation Rules](#validation-rules) |
 
+Import reads the columns an export writes: the object's attributes, a reference as `<attribute>_id`, the parent as `_<parent>_id`, and `_source_system` and `_source_id`. Other columns are ignored, so an export can be edited and imported again without losing parent or reference links. A reference or parent value must be the UUID of an existing record; a row with anything else fails with `... is not a valid UUID` or `Referenced record does not exist` (in strict mode the whole import is rolled back). An empty cell clears the link on an upsert.
+
 ### Schemas
 
 | Method | Path | Description |
@@ -844,7 +847,7 @@ Content-Type: application/json
 | 401 | Missing or invalid `X-Api-Key` |
 | 403 | Key is valid but the target object has no `inbound_sources` entry matching this source |
 | 404 | Schema or object not found |
-| 422 | Payload missing required mapped fields |
+| 422 | Payload missing required mapped fields, a value that does not fit its column (for example a reference that is not a UUID), or a reference to a record that does not exist, is deleted or is a draft copy |
 
 ### Audit
 

@@ -599,3 +599,14 @@ def test_created_by_is_populated_on_create(client):
     assert res.status_code == 201
     record = client.get(f"/api/records/test/company/{res.json()['id']}").json()
     assert record["_created_by"] == "test_admin"
+
+
+def test_malformed_uuid_in_a_reference_returns_422_not_500(client, clean_records):
+    for body in ({"name": "x", "company_id": "abc"}, {"name": "x", "company_id": 7}):
+        res = client.post("/api/records/test/contact", json=body)
+        assert res.status_code == 422
+        assert "UUID" in res.json()["detail"]
+
+    contact_id = client.post("/api/records/test/contact", json={"name": "ok"}).json()["id"]
+    res = client.put(f"/api/records/test/contact/{contact_id}", json={"company_id": "abc"})
+    assert res.status_code == 422
