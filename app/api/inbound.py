@@ -13,7 +13,7 @@ from app.config import settings
 from app.core import audit as audit_svc
 from app.core import duplicates as duplicates_svc
 from app.core.keys import hash_api_key
-from app.core.limiter import limiter
+from app.core.limiter import count_failed_auth, limiter
 from app.database import get_db
 
 router = APIRouter()
@@ -39,8 +39,8 @@ def _verify_inbound_key(schema: str, obj: str, request: Request, db: Session = D
 
     raw_key = request.headers.get("X-Api-Key", "")
     if not raw_key:
-        _log_inbound_failed(request, schema, obj, "Missing X-Api-Key header")
-        raise HTTPException(401, "Missing X-Api-Key header.")
+        raise _reject(request, schema, obj, 401, "Missing X-Api-Key header.",
+                      "Missing X-Api-Key header")
 
     key_hash = hash_api_key(raw_key)
 
@@ -58,8 +58,8 @@ def _verify_inbound_key(schema: str, obj: str, request: Request, db: Session = D
             break
 
     if matched is None:
-        _log_inbound_failed(request, schema, obj, "Invalid or revoked API key")
-        raise HTTPException(401, "Invalid or revoked API key.")
+        raise _reject(request, schema, obj, 401, "Invalid or revoked API key.",
+                      "Invalid or revoked API key")
 
     source_name = matched["source_name"]
 
@@ -77,20 +77,31 @@ def _verify_inbound_key(schema: str, obj: str, request: Request, db: Session = D
     sources = tm.get_inbound_sources(schema, obj)
     source_config = next((s for s in sources if s["name"] == source_name), None)
     if source_config is None:
-        _log_inbound_failed(
-            request, schema, obj,
-            f"Key authenticated as '{source_name}' but source is not configured for {schema}/{obj}",
-            key_id=matched["id"],
-        )
-        raise HTTPException(
-            403,
+        raise _reject(
+            request, schema, obj, 403,
             f"Source '{source_name}' is not configured for '{schema}/{obj}'."
             " Add an inbound_sources entry to the schema config.",
+            f"Key authenticated as '{source_name}' but source is not configured for {schema}/{obj}",
+            key_id=matched["id"],
         )
 
     request.state.current_user = {"username": f"inbound:{source_name}"}
     request.state.inbound_key_id = matched["id"]
     return source_config
+
+
+def _reject(request: Request, schema: str, obj: str, status: int, detail: str, reason: str,
+            key_id=None) -> HTTPException:
+    """Audit a failed authentication and return the error to raise.
+
+    A client over the failed-attempt limit gets 429 and no audit entry, so bad
+    requests cannot flood the audit log. A request that authenticates never gets
+    here, so it is not blocked by other failures from the same address.
+    """
+    if not count_failed_auth(request):
+        return HTTPException(429, "Too many failed requests. Try again in a minute.")
+    _log_inbound_failed(request, schema, obj, reason, key_id=key_id)
+    return HTTPException(status, detail)
 
 
 def _log_inbound_failed(request: Request, schema: str, obj: str, reason: str, key_id=None):

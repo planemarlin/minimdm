@@ -6,6 +6,7 @@ limiter on for one test and clears its counters again afterwards.
 import os
 
 import pytest
+from sqlalchemy import text
 from starlette.requests import Request
 
 from app.config import settings
@@ -93,3 +94,43 @@ def test_reset_password_is_rate_limited(client, rate_limited):
     for _ in range(10):
         assert client.post("/api/auth/reset-password", json=body).status_code == 400
     assert client.post("/api/auth/reset-password", json=body).status_code == 429
+
+
+# ---------------------------------------------------------------------------
+# Failed inbound authentication
+# ---------------------------------------------------------------------------
+
+INBOUND_URL = "/api/inbound/test/company"
+
+
+def _failed_audit_entries(client) -> int:
+    engine = client.app.state.table_manager.engine
+    with engine.connect() as conn:
+        return conn.execute(text(
+            "SELECT count(*) FROM _system.audit_log WHERE action = 'INBOUND_CALL_FAILED'"
+        )).scalar_one()
+
+
+@needs_db
+@pytest.mark.parametrize("headers", [{}, {"X-Api-Key": "wrong-key"}], ids=["no key", "bad key"])
+def test_failed_inbound_auth_is_limited_and_stops_filling_the_audit_log(
+    client, rate_limited, headers
+):
+    before = _failed_audit_entries(client)
+    codes = [client.post(INBOUND_URL, json={}, headers=headers).status_code for _ in range(25)]
+    assert codes == [401] * 20 + [429] * 5
+    assert _failed_audit_entries(client) - before == 20
+
+
+@needs_db
+def test_valid_key_is_not_blocked_by_failures_from_the_same_address(
+    client, clean_records, inbound_key, rate_limited
+):
+    for _ in range(25):
+        client.post(INBOUND_URL, json={}, headers={"X-Api-Key": "wrong-key"})
+    res = client.post(
+        INBOUND_URL,
+        json={"erp_id": "E1", "company_name": "Acme", "company_code": "A1"},
+        headers={"X-Api-Key": inbound_key},
+    )
+    assert res.status_code == 201
