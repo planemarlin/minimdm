@@ -35,7 +35,8 @@ Set these in your `.env` file or via your process manager before starting miniMD
 | `ADMIN_USERNAME` | First run only | Username for the initial admin account |
 | `ADMIN_PASSWORD` | First run only | Password for the initial admin account (min 12 chars) |
 | `TOKEN_EXPIRE_HOURS` | No | JWT lifetime in hours (default: 8) |
-| `MAX_UPLOAD_SIZE` | No | Max import file size in bytes (default: 10485760 = 10 MB) |
+| `MAX_UPLOAD_SIZE` | No | Max size of an import file or an inbound push in bytes (default: 10485760 = 10 MB) |
+| `MAX_BODY_SIZE` | No | Max request body size in bytes for all other requests, such as creating or editing a record (default: 1048576 = 1 MB) |
 | `LOG_FORMAT` | No | Log output format: `text` (default, human-readable) or `json` (one JSON object per line, recommended for production) |
 | `SECURE_COOKIE` | No | Set to `true` when serving over HTTPS to add the `Secure` flag to the session cookie (default: `false`). **Enable this in production.** |
 | `TRUSTED_PROXY` | No | Set to `true` when miniMDM runs behind a trusted reverse proxy that sets `X-Forwarded-For` (default: `false`). When `true`, the client address is the **last** `X-Forwarded-For` value (the one your proxy added); it is used in the audit log and to count rate limits. When `false`, the direct TCP connection IP is used, so behind a proxy all users share one login limit. **Set this alongside your nginx/load-balancer config**, and only when the app cannot be reached without going through the proxy. With two proxies in a row (such as a CDN in front of nginx), have the inner one pass on the real client address (nginx `real_ip` module). |
@@ -59,6 +60,10 @@ server {
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header Host $host;
 
+    # nginx allows 1 MB by default, which would block larger imports. Keep this a
+    # little above MAX_UPLOAD_SIZE.
+    client_max_body_size 11m;
+
     location / {
         proxy_pass http://127.0.0.1:8000;
     }
@@ -75,6 +80,9 @@ server {
 
 ```caddy
 mdm.example.com {
+    request_body {
+        max_size 11MB
+    }
     reverse_proxy localhost:8000
 }
 ```

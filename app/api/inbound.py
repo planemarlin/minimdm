@@ -9,7 +9,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.import_export import _inbound_upsert
-from app.config import settings
 from app.core import audit as audit_svc
 from app.core import duplicates as duplicates_svc
 from app.core.keys import hash_api_key
@@ -160,14 +159,7 @@ async def receive_inbound(
     source_config: dict = Depends(_verify_inbound_key),
     db: Session = Depends(get_db),
 ):
-    # Enforce body size limit before parsing to prevent memory exhaustion.
-    _limit = settings.max_upload_size
-    content_length = request.headers.get("content-length")
-    if content_length and int(content_length) > _limit:
-        raise HTTPException(413, f"Request body too large (max {_limit // 1024} KB)")
-    raw = await request.body()
-    if len(raw) > _limit:
-        raise HTTPException(413, f"Request body too large (max {_limit // 1024} KB)")
+    raw = await request.body()  # size is capped by BodyLimitMiddleware
     try:
         body = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:

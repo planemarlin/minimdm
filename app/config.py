@@ -14,8 +14,11 @@ class Settings(BaseSettings):
     # Rate limiting (set to False in test environments)
     rate_limit_enabled: bool = True
 
-    # Maximum file upload size in bytes (default 10 MB)
+    # Maximum file upload size in bytes (default 10 MB): imports and inbound pushes
     max_upload_size: int = 10 * 1024 * 1024
+
+    # Maximum request body size in bytes for everything else (default 1 MB)
+    max_body_size: int = 1024 * 1024
 
     # Authentication
     secret_key: str = "change-me-in-production-use-a-long-random-string"

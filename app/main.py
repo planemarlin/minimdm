@@ -23,6 +23,7 @@ from app.core.auth import (
     get_user_auth_state,
     is_token_revoked,
 )
+from app.core.body_limit import BodyLimitMiddleware
 from app.core.limiter import limiter
 from app.core.logging import RequestIdFilter, configure_logging, new_request_id
 from app.core.migrations import run_migrations
@@ -133,6 +134,9 @@ app = FastAPI(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+# Added first, so it is innermost: unauthenticated requests are turned away without
+# reading their body, and a 413 still gets the security headers and request ID.
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(SlowAPIMiddleware)
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")
