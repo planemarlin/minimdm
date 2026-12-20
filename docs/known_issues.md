@@ -46,7 +46,7 @@ The history page shows the **Revert** button to everyone with write access, so a
 
 Low-severity items found by the pre-v0.8.0 full-project security review and deliberately not fixed in that release. None is exploitable on its own; they are hardening opportunities.
 
-- **`POST /api/auth/reset-password` returns 500 on a non-object JSON body** (e.g. a JSON array), and has no rate limit of its own (login is limited to 10/minute). Reset tokens are 256-bit random values, so guessing is not feasible; the 500 is a robustness issue only. Same unvalidated `await request.json()` pattern exists in the admin user endpoints.
+- **`POST /api/auth/reset-password` returns 500 on a non-object JSON body** (e.g. a JSON array). The 500 is a robustness issue only. Same unvalidated `await request.json()` pattern exists in the admin user endpoints.
 - **Password reset tokens are stored in plaintext** in `_system.password_reset_tokens`. Someone with database read access could use an unused token, but database access already exposes everything else. Hashing them (as inbound API keys are) would be cheap defence in depth.
 - **`GET /api/audit` relies solely on the auth middleware.** If `current_user` were ever `None` the handler applies no schema filter instead of denying. The middleware guarantees this cannot happen today.
 - **Webhook SSRF guard is incomplete.** `_is_private_ip` in `app/core/schema_loader.py` only inspects IP *literals*, at config-load time: hostnames (including `localhost`), `0.0.0.0`, `::ffff:`-mapped IPv4 and `100.64.0.0/10` are not rejected, and it is not covered by any test. Webhook URLs come from the operator-controlled config file, so this is a misconfiguration guard, not a boundary against untrusted input.

@@ -6,12 +6,18 @@ from app.config import settings
 def client_ip(request: Request) -> str:
     """Return the client IP address.
 
-    When TRUSTED_PROXY=true in settings the first value of X-Forwarded-For is
-    used (set by a trusted reverse proxy). Otherwise the direct TCP peer address
-    is returned, making IP logging resistant to header spoofing.
+    Used for audit logging and as the rate limit key.
+
+    When TRUSTED_PROXY=true in settings the *last* value of X-Forwarded-For is
+    used: the one the reverse proxy in front of the app added itself. Anything
+    before it was sent by the client and can be made up. Some proxies add a
+    second header line instead of appending, so all lines are read. Otherwise
+    the direct TCP peer address is returned, making the result resistant to
+    header spoofing.
     """
     if settings.trusted_proxy:
-        forwarded = request.headers.get("X-Forwarded-For")
-        if forwarded:
-            return forwarded.split(",")[0].strip()
+        forwarded = ",".join(request.headers.getlist("X-Forwarded-For"))
+        last = forwarded.split(",")[-1].strip()
+        if last:
+            return last
     return request.client.host if request.client else "unknown"

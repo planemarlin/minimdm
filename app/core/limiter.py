@@ -1,6 +1,8 @@
 from slowapi import Limiter
-from slowapi.util import get_remote_address
 
 from app.config import settings
+from app.core.network import client_ip
 
-limiter = Limiter(key_func=get_remote_address, enabled=settings.rate_limit_enabled)
+# Keyed on client_ip, not the TCP peer: behind a reverse proxy the peer is the
+# proxy, so all users would share one limit (needs TRUSTED_PROXY=true).
+limiter = Limiter(key_func=client_ip, enabled=settings.rate_limit_enabled)

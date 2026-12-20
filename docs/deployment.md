@@ -38,7 +38,7 @@ Set these in your `.env` file or via your process manager before starting miniMD
 | `MAX_UPLOAD_SIZE` | No | Max import file size in bytes (default: 10485760 = 10 MB) |
 | `LOG_FORMAT` | No | Log output format: `text` (default, human-readable) or `json` (one JSON object per line, recommended for production) |
 | `SECURE_COOKIE` | No | Set to `true` when serving over HTTPS to add the `Secure` flag to the session cookie (default: `false`). **Enable this in production.** |
-| `TRUSTED_PROXY` | No | Set to `true` when miniMDM runs behind a trusted reverse proxy that sets `X-Forwarded-For` (default: `false`). When `false`, the direct TCP connection IP is used for audit log entries, preventing header spoofing. **Set this alongside your nginx/load-balancer config.** |
+| `TRUSTED_PROXY` | No | Set to `true` when miniMDM runs behind a trusted reverse proxy that sets `X-Forwarded-For` (default: `false`). When `true`, the client address is the **last** `X-Forwarded-For` value (the one your proxy added); it is used in the audit log and to count rate limits. When `false`, the direct TCP connection IP is used, so behind a proxy all users share one login limit. **Set this alongside your nginx/load-balancer config**, and only when the app cannot be reached without going through the proxy. With two proxies in a row (such as a CDN in front of nginx), have the inner one pass on the real client address (nginx `real_ip` module). |
 | `RATE_LIMIT_ENABLED` | No | Set to `false` to disable the built-in rate limiter (default: `true`). Disable in test environments only. |
 
 ## Nginx example
