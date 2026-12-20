@@ -40,7 +40,7 @@ Reverting an *active* (golden) or *retired* record, and editing a *retired* reco
 
 The history page shows the **Revert** button to everyone with write access, so an Editor who clicks it on an active or retired record's history gets a `403` from the API and only a generic "Failed to revert." alert. Edit and Delete are already hidden for retired records; Revert is not hidden or explained.
 
-**Planned, not scheduled:** route these through a draft copy like an ordinary edit. A revert on an active record would create (or update) a draft carrying the historical values and a Publisher promotes it, so Editors keep revert and the Publisher still approves the result. Related in-place paths to consider at the same time: soft-delete of an active record by an Editor (a documented Editor capability today), and an upsert import as `active` (already Publisher-only).
+**Planned, not scheduled:** route these through a draft copy like an ordinary edit. A revert on an active record would create (or update) a draft carrying the historical values and a Publisher promotes it, so Editors keep revert and the Publisher still approves the result. Related in-place paths to consider at the same time: soft-delete of an active or retired record, and an upsert import as `active` (both already Publisher-only).
 
 ### Security review findings deferred from the pre-v0.8.0 review
 

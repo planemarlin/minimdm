@@ -46,6 +46,10 @@ Rules that cannot work no longer stop the config from loading (before, a `compar
 
 ---
 
+## Deleting active and retired records needs Publisher
+
+Editors can now delete drafts only. Deleting an `active` or `retired` record, in the UI or with `DELETE /api/records/...`, needs the Publisher role (or Admin); an Editor gets `403`. Grant Publisher to users, or to the accounts behind scripts, that need to keep deleting. On objects without `requires_draft: true` an Editor still creates active records directly, so an Editor who creates one by mistake now has to ask a Publisher to remove it.
+
 ## Request limits: behind a reverse proxy
 
 Check these when upgrading past 0.8.3:

@@ -638,6 +638,11 @@ def delete_record(
     if not existing:
         raise HTTPException(404, "Record not found")
 
+    # Removing a golden (active) or retired record changes the master data without
+    # going through draft -> publish, so it needs Publisher. Editors delete drafts.
+    if existing.get("_state") != "draft":
+        require_publish_access(request, schema)
+
     _check_reason(reason, tm.get_object_config(schema, obj))
 
     now = datetime.now(timezone.utc)
