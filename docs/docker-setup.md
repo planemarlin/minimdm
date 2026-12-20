@@ -19,7 +19,7 @@ The app image is built on Python 3.13 (`python:3.13-slim`) and the Compose file 
 
 This script will:
 1. Verify Docker and Docker Compose are installed
-2. Copy `.env.docker` to `.env` (if `.env` doesn't exist)
+2. Copy `.env.docker` to `.env` with a random admin password (if `.env` doesn't exist). Log in as `admin` with the `ADMIN_PASSWORD` found in `.env`
 3. Build Docker images
 4. Start all services
 5. Verify the database connection
@@ -33,7 +33,7 @@ This script will:
 
    Edit `.env` to update security settings, especially:
    - `SECRET_KEY` - Change from the default placeholder. While it is unchanged miniMDM logs an error at startup, and anyone who knows the placeholder can forge login tokens
-   - `ADMIN_USERNAME` and `ADMIN_PASSWORD` - The template ships `ADMIN_PASSWORD=admin` as a placeholder. Replace it with a strong password (12+ characters) **before the first `docker compose up`**: the admin account is created from these values on first start only, and the placeholder password is a well-known credential
+   - `ADMIN_USERNAME` and `ADMIN_PASSWORD` - The template leaves `ADMIN_PASSWORD` empty. Set a strong password (12+ characters) **before the first `docker compose up`**: the admin account is created from these values on first start, and no account is created while the password is empty
 
 2. **Build and start services:**
    ```bash
@@ -111,7 +111,7 @@ All environment variables can be set in `.env`. Key variables:
 - `CONFIG_FILE`: Path to miniMDM config file (default: `config/minimdm.yaml`)
 - `SECRET_KEY`: JWT secret key (⚠️ Change in production!)
 - `ADMIN_USERNAME`: Initial admin user (created on first run)
-- `ADMIN_PASSWORD`: Initial admin password, used to create the admin account on first start only. `.env.docker` ships the placeholder `admin` — change it before the first start (if left empty, no admin is created and a warning is logged)
+- `ADMIN_PASSWORD`: Initial admin password, used to create the admin account on first start only. `.env.docker` leaves it empty and `scripts/docker-setup.sh` generates one. If it is empty, no admin is created and a warning is logged; a password shorter than 12 characters is accepted and logged as an error
 - `DEBUG`: Enable debug logging (default: `false`)
 - `PORT`: Port the app listens on **inside** the container (default: `8000`)
 - `APP_PORT`: Host port mapped to the app container (default: `8000`) — set this in `.env` to change the port you access miniMDM on, rather than editing `docker-compose.yml`
@@ -178,6 +178,8 @@ The `app` service has code mounted as a volume with `--reload` enabled, so chang
 ## Production Considerations
 
 ⚠️ **DO NOT use the defaults for production!**
+
+`docker-compose.yml` is a development setup: it runs the app with `--reload` and mounts the project folder into the container.
 
 Before deploying to production:
 1. Change `SECRET_KEY` to a strong random value

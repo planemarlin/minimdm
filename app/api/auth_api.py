@@ -117,6 +117,7 @@ async def logout(request: Request):
 
 
 @router.post("/auth/reset-password")
+@limiter.limit("10/minute")
 async def reset_password(request: Request):
     data = await request.json()
     token = (data.get("token") or "").strip()

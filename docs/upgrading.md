@@ -46,6 +46,18 @@ Rules that cannot work no longer stop the config from loading (before, a `compar
 
 ---
 
+## Request limits: behind a reverse proxy
+
+Check these when upgrading past 0.8.3:
+
+- **Set `TRUSTED_PROXY=true`** if miniMDM runs behind a proxy and you have not already. Rate limits are counted per client address, and without it every user appears to be the proxy and shares one login limit. The client address is now the last `X-Forwarded-For` value, not the first; with two proxies in a row, have the inner one pass on the real client address.
+- **Request bodies are limited.** Import files and inbound pushes may be up to `MAX_UPLOAD_SIZE` (10 MB), all other requests up to `MAX_BODY_SIZE` (1 MB). Raise `MAX_BODY_SIZE` if records hold very long texts.
+- **nginx** allows 1 MB by default: add `client_max_body_size 11m;` to import larger files (see [deployment.md](deployment.md)).
+
+## Docker installations made with the old admin password
+
+`.env.docker` used to ship `ADMIN_PASSWORD=admin`. Upgrading does not change accounts that already exist, so if you can still log in with `admin`, change the password in the **Users** page.
+
 ## Bare-metal / systemd
 
 ```bash

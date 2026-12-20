@@ -12,13 +12,7 @@ uv run uvicorn app.main:app --reload
 
 Open `http://localhost:8000` in your browser. You will be redirected to the login page.
 
-On first run, a default admin account is created automatically:
-
-| Username | Password |
-|---|---|
-| `admin` | `admin` |
-
-Log in and immediately change the password via **Users** in the header navigation.
+On first run, the admin account is created from `ADMIN_USERNAME` and `ADMIN_PASSWORD`, which you set during installation (12+ characters; `scripts/docker-setup.sh` generates a password into `.env`). There is no default password.
 
 ## 2. Define Your Data Model
 

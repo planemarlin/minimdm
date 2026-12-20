@@ -23,6 +23,7 @@ from app.core.auth import (
     get_user_auth_state,
     is_token_revoked,
 )
+from app.core.body_limit import BodyLimitMiddleware
 from app.core.limiter import limiter
 from app.core.logging import RequestIdFilter, configure_logging, new_request_id
 from app.core.migrations import run_migrations
@@ -40,6 +41,23 @@ configure_logging(settings.log_format, settings.debug)
 logger = logging.getLogger(__name__)
 
 _DEFAULT_SECRET_KEY = "change-me-in-production-use-a-long-random-string"  # nosec B105 — intentional placeholder; startup warns operators to change it
+
+
+_MIN_PASSWORD_LENGTH = 12  # what the API requires for every later password
+
+
+def _create_initial_admin(engine) -> None:
+    """Create the admin from the settings, but only while there are no users."""
+    if count_users(engine) != 0:
+        return
+    create_user(engine, settings.admin_username, settings.admin_password, is_admin=True)
+    logger.info("Created initial admin user: %s", settings.admin_username)
+    if len(settings.admin_password) < _MIN_PASSWORD_LENGTH:
+        logger.error(
+            "The initial admin was created with a weak password: ADMIN_PASSWORD is shorter "
+            "than %d characters. Change the password in the Users page.",
+            _MIN_PASSWORD_LENGTH,
+        )
 
 
 @asynccontextmanager
@@ -90,9 +108,7 @@ async def lifespan(app: FastAPI):
 
     # Auto-create first admin if credentials are configured and no users exist
     if settings.admin_username and settings.admin_password:
-        if count_users(engine) == 0:
-            create_user(engine, settings.admin_username, settings.admin_password, is_admin=True)
-            logger.info("Created initial admin user: %s", settings.admin_username)
+        _create_initial_admin(engine)
 
     app.state.table_manager = tm
     app.state.app_config = {}
@@ -133,6 +149,9 @@ app = FastAPI(
 
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+# Added first, so it is innermost: unauthenticated requests are turned away without
+# reading their body, and a 413 still gets the security headers and request ID.
+app.add_middleware(BodyLimitMiddleware)
 app.add_middleware(SlowAPIMiddleware)
 
 app.mount("/static", StaticFiles(directory="app/static"), name="static")

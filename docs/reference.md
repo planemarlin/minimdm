@@ -465,7 +465,7 @@ objects:
 
 **Rate limiting and body size:**
 
-The inbound endpoint is rate-limited to **120 requests per minute per IP address**. Requests exceeding the limit receive `429 Too Many Requests`. The request body must not exceed `MAX_UPLOAD_SIZE` (default 10 MB); oversized requests receive `413 Request Entity Too Large` before any DB work occurs.
+The inbound endpoint is rate-limited to **120 requests per minute per IP address**. Requests exceeding the limit receive `429 Too Many Requests`. Failed authentications (missing, wrong or revoked key, or a source not configured for the object) have their own limit of **20 per minute per IP address**; beyond it they receive `429` and are no longer recorded in the audit log. Requests with a valid key are not affected by it. Behind a reverse proxy, the IP address is the client's only with `TRUSTED_PROXY=true` (see [deployment.md](deployment.md)). The request body must not exceed `MAX_UPLOAD_SIZE` (default 10 MB); oversized requests receive `413 Request Entity Too Large`. The same limit applies to an import file; every other request body is limited to `MAX_BODY_SIZE` (default 1 MB).
 
 **API key management:**
 
@@ -569,7 +569,7 @@ Tokens are JWTs signed with `SECRET_KEY` and expire after `TOKEN_EXPIRE_HOURS` (
 
 A user's account state is checked against the database on **every** request, not read from the token, so changes take effect immediately rather than when the token expires: deactivating a user, removing their admin flag, or changing their password (an admin setting a new one, or a password reset link being used) all invalidate the sessions they already have open. They simply have to log in again.
 
-On first startup, if no users exist, an admin account is created automatically from `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables. Both must be set — if either is empty, no admin user is created and the application logs a warning. There are no built-in default credentials.
+On first startup, if no users exist, an admin account is created automatically from `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables. Both must be set — if either is empty, no admin user is created and the application logs a warning. There are no built-in default credentials. A password shorter than 12 characters is accepted for this first account and logged as an error.
 
 ## REST API Endpoints
 

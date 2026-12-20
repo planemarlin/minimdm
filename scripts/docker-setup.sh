@@ -18,8 +18,11 @@ fi
 # Setup .env for Docker if it doesn't exist
 if [ ! -f .env ]; then
     echo "Creating .env file from .env.docker..."
-    cp .env.docker .env
+    # A random admin password, so that no installation starts with a well-known one.
+    ADMIN_PASSWORD="$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 20)"
+    sed "s/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=${ADMIN_PASSWORD}/" .env.docker > .env
     echo "✓ .env created. Review and update security settings if needed."
+    echo "  A random admin password was generated: see ADMIN_PASSWORD in .env."
 fi
 
 # Build and start services
