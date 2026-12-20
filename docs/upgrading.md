@@ -54,6 +54,10 @@ Check these when upgrading past 0.8.3:
 - **Request bodies are limited.** Import files and inbound pushes may be up to `MAX_UPLOAD_SIZE` (10 MB), all other requests up to `MAX_BODY_SIZE` (1 MB). Raise `MAX_BODY_SIZE` if records hold very long texts.
 - **nginx** allows 1 MB by default: add `client_max_body_size 11m;` to import larger files (see [deployment.md](deployment.md)).
 
+## Docker installations made with the old admin password
+
+`.env.docker` used to ship `ADMIN_PASSWORD=admin`. Upgrading does not change accounts that already exist, so if you can still log in with `admin`, change the password in the **Users** page.
+
 ## Bare-metal / systemd
 
 ```bash

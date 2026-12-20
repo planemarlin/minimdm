@@ -43,6 +43,23 @@ logger = logging.getLogger(__name__)
 _DEFAULT_SECRET_KEY = "change-me-in-production-use-a-long-random-string"  # nosec B105 — intentional placeholder; startup warns operators to change it
 
 
+_MIN_PASSWORD_LENGTH = 12  # what the API requires for every later password
+
+
+def _create_initial_admin(engine) -> None:
+    """Create the admin from the settings, but only while there are no users."""
+    if count_users(engine) != 0:
+        return
+    create_user(engine, settings.admin_username, settings.admin_password, is_admin=True)
+    logger.info("Created initial admin user: %s", settings.admin_username)
+    if len(settings.admin_password) < _MIN_PASSWORD_LENGTH:
+        logger.error(
+            "The initial admin was created with a weak password: ADMIN_PASSWORD is shorter "
+            "than %d characters. Change the password in the Users page.",
+            _MIN_PASSWORD_LENGTH,
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     if settings.secret_key == _DEFAULT_SECRET_KEY:
@@ -91,9 +108,7 @@ async def lifespan(app: FastAPI):
 
     # Auto-create first admin if credentials are configured and no users exist
     if settings.admin_username and settings.admin_password:
-        if count_users(engine) == 0:
-            create_user(engine, settings.admin_username, settings.admin_password, is_admin=True)
-            logger.info("Created initial admin user: %s", settings.admin_username)
+        _create_initial_admin(engine)
 
     app.state.table_manager = tm
     app.state.app_config = {}

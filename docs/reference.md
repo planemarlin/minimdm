@@ -569,7 +569,7 @@ Tokens are JWTs signed with `SECRET_KEY` and expire after `TOKEN_EXPIRE_HOURS` (
 
 A user's account state is checked against the database on **every** request, not read from the token, so changes take effect immediately rather than when the token expires: deactivating a user, removing their admin flag, or changing their password (an admin setting a new one, or a password reset link being used) all invalidate the sessions they already have open. They simply have to log in again.
 
-On first startup, if no users exist, an admin account is created automatically from `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables. Both must be set — if either is empty, no admin user is created and the application logs a warning. There are no built-in default credentials.
+On first startup, if no users exist, an admin account is created automatically from `ADMIN_USERNAME` / `ADMIN_PASSWORD` environment variables. Both must be set — if either is empty, no admin user is created and the application logs a warning. There are no built-in default credentials. A password shorter than 12 characters is accepted for this first account and logged as an error.
 
 ## REST API Endpoints
 
