@@ -139,7 +139,7 @@ To see it work, create two suppliers with the emails `Anna@x.com` and `anna@x.co
 - a yellow notice at the top of each of the two records, and
 - both records, side by side, on the **Duplicates** page.
 
-There, click **Not duplicates** if they really are different records, or open one of them and retire or delete it if they are the same. A dismissal holds until one of the values changes or a third matching record appears. See [Duplicate Detection](reference.md#duplicate-detection) for the rules, the options and what is compared.
+There, click **Not duplicates** if they really are different records, or open one of them and retire or delete it if they are the same (on an active record both need the Publisher role). A dismissal holds until one of the values changes or a third matching record appears. See [Duplicate Detection](reference.md#duplicate-detection) for the rules, the options and what is compared.
 
 ## API Documentation
 

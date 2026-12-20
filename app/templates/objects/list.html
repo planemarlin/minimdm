@@ -191,6 +191,9 @@
 
 {% block scripts %}
 <script>
-initListPage("{{ schema }}", "{{ obj }}", {{ obj_config | tojson }});
+initListPage(
+  "{{ schema }}", "{{ obj }}", {{ obj_config | tojson }},
+  { canPublish: {{ 'true' if can_publish else 'false' }}, canWrite: {{ 'true' if can_write else 'false' }} }
+);
 </script>
 {% endblock %}

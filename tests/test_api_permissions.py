@@ -551,3 +551,57 @@ def test_editor_upsert_import_cannot_change_retired_record(client, clean_records
     assert "Publisher" in body["errors"][0]["error"]
     assert client.get(f"/api/records/test/company/{rec['id']}").json()["name"] == "Old"
     _clear_permissions(engine)
+
+
+# ---------------------------------------------------------------------------
+# Deleting golden/retired records needs Publisher (2026-11 security review)
+# ---------------------------------------------------------------------------
+
+def _delete_as_non_admin(client, record_id):
+    return client.delete(f"/api/records/test/company/{record_id}", headers=_non_admin_headers())
+
+
+@pytest.mark.parametrize("retire", [False, True], ids=["active", "retired"])
+def test_editor_cannot_delete_active_or_retired_record(client, clean_records, retire):
+    engine = _get_engine()
+    rid = client.post("/api/records/test/company", json={"code": "DEL-G", "name": "G"}).json()["id"]
+    if retire:
+        assert client.post(f"/api/records/test/company/{rid}/retire").status_code == 200
+    history = client.get(f"/api/records/test/company/{rid}/history").json()
+
+    _grant(client, can_read=True, can_write=True)
+    assert _delete_as_non_admin(client, rid).status_code == 403
+    assert client.get(f"/api/records/test/company/{rid}").status_code == 200
+    assert client.get(f"/api/records/test/company/{rid}/history").json() == history
+
+    _grant(client, can_read=True, can_write=True, can_publish=True)
+    assert _delete_as_non_admin(client, rid).status_code == 204
+    assert client.get(f"/api/records/test/company/{rid}").status_code == 404
+    _clear_permissions(engine)
+
+
+def test_editor_can_delete_a_draft(client, clean_records):
+    engine = _get_engine()
+    rid = client.post("/api/records/test/company", json={"code": "DEL-D", "name": "A"}).json()["id"]
+    draft = client.put(f"/api/records/test/company/{rid}", json={"name": "B"}).json()
+    _grant(client, can_read=True, can_write=True)
+
+    assert _delete_as_non_admin(client, draft["id"]).status_code == 204
+    # The golden record the draft was copied from is untouched.
+    assert client.get(f"/api/records/test/company/{rid}").json()["name"] == "A"
+    _clear_permissions(engine)
+
+
+@pytest.mark.parametrize("publisher", [False, True], ids=["editor", "publisher"])
+def test_pages_pass_publish_rights_to_the_delete_buttons(client, clean_records, publisher):
+    """The list and record pages decide in JavaScript whether to show Delete, from
+    these two flags."""
+    engine = _get_engine()
+    created = client.post("/api/records/test/company", json={"code": "DEL-UI", "name": "U"})
+    rid = created.json()["id"]
+    _grant(client, can_read=True, can_write=True, can_publish=publisher)
+
+    flags = f"canPublish: {'true' if publisher else 'false'}, canWrite: true"
+    assert flags in client.get("/test/company", headers=_non_admin_headers()).text
+    assert flags in client.get(f"/test/company/{rid}", headers=_non_admin_headers()).text
+    _clear_permissions(engine)

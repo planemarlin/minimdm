@@ -329,7 +329,7 @@ In a rule that mixes text and other fields, the normalizer applies to the text f
 
 **When flags are updated.** In the same transaction as the write, on every create, edit, revert, publish, retire, delete, bulk import and inbound push, so a flag is never out of step with the data. Creating or editing a record returns `possible_duplicates` when it matched something (see [Records](#records)).
 
-**Reviewing.** Users with write access to a schema see the **Duplicates** link in the top bar (with the number of open groups), an amber pill beside the object in the sidebar, and a notice on the page of any flagged record. The Duplicates page lists each group with the rule that matched and the records in it; the columns the rule compares are marked in the table heading. From there a user can open a record to retire or delete it, or:
+**Reviewing.** Users with write access to a schema see the **Duplicates** link in the top bar (with the number of open groups), an amber pill beside the object in the sidebar, and a notice on the page of any flagged record. The Duplicates page lists each group with the rule that matched and the records in it; the columns the rule compares are marked in the table heading. From there a user can open a record to retire or delete it (both need Publisher for an active record), or:
 
 - **Not duplicates** dismisses every record in a group; in a group of three or more, **Not a duplicate of the others** dismisses just one record and keeps the others flagged. A reason is optional, or required when the object has `require_change_reason`.
 - A dismissal holds until the record's matching value changes (the record is then judged on its new value) or another matching record turns up in the group (the new record was never reviewed against the dismissed ones, so they are flagged again).
@@ -629,8 +629,8 @@ Four roles are supported, each building on the previous:
 | Role | Permissions granted | Effect |
 |---|---|---|
 | **Viewer** | `can_read: true` | List records, get individual records, view history, export, and call `GET /api/schemas/{schema}` |
-| **Editor** | `can_write: true` (implies read) | Additionally: create, update (creates a draft), delete, revert a **draft**, and import as `draft`. Editors cannot revert an active (golden) or retired record, or edit a retired record — those change the record in place, outside draft → publish, and need Publisher |
-| **Publisher** | `can_publish: true` (implies write + read) | Additionally: publish drafts → active, retire active records, revert active or retired records, edit retired records, and import directly as `active` |
+| **Editor** | `can_write: true` (implies read) | Additionally: create, update (creates a draft), delete a **draft**, revert a **draft**, and import as `draft`. Editors cannot delete or revert an active (golden) or retired record, or edit a retired record — those change the record in place, outside draft → publish, and need Publisher |
+| **Publisher** | `can_publish: true` (implies write + read) | Additionally: publish drafts → active, retire active records, delete active or retired records, revert active or retired records, edit retired records, and import directly as `active` |
 | **Admin** | Full access (bypasses all checks) | Everything, across all schemas |
 
 Permission grants are managed in the User Management UI (`/admin/users`) via the inline permissions panel, or directly through the API.
@@ -649,7 +649,7 @@ When setting a permission, the body may include any combination of these flags. 
 | `POST` | `/api/records/{schema}/{obj}` | Editor | Create record (always `active`); accepts `?confirm_validation_override=` and `?override_reason=` — see [Validation Rules](#validation-rules) |
 | `GET` | `/api/records/{schema}/{obj}/{id}` | Viewer | Get single record |
 | `PUT` | `/api/records/{schema}/{obj}/{id}` | Editor | Update record — creates a `draft` copy if the record is `active`; updates in-place if already a `draft`; accepts `?confirm_validation_override=` and `?override_reason=` |
-| `DELETE` | `/api/records/{schema}/{obj}/{id}` | Editor | Soft-delete record |
+| `DELETE` | `/api/records/{schema}/{obj}/{id}` | Editor (drafts) / Publisher (active or retired records) | Soft-delete record |
 | `GET` | `/api/records/{schema}/{obj}/{id}/history` | Viewer | Get version history |
 | `POST` | `/api/records/{schema}/{obj}/{id}/revert/{version}` | Editor (drafts) / Publisher (active or retired records) | Revert to version; recomputes `_validation_status` |
 | `POST` | `/api/records/{schema}/{obj}/{draft_id}/publish` | Publisher | Promote a `draft` to `active`; accepts `?reason=` |

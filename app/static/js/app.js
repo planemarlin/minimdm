@@ -82,7 +82,9 @@ async function _resolveRefLabels(schema, objConfig) {
 // ── Record list page ─────────────────────────────────────────────────────────
 
 class RecordList {
-  constructor({ schema, obj, objConfig }) {
+  constructor({ schema, obj, objConfig, canWrite = false, canPublish = false }) {
+    this.canWrite = canWrite;
+    this.canPublish = canPublish;
     this.schema = schema;
     this.obj = obj;
     this.objConfig = objConfig;
@@ -254,6 +256,12 @@ class RecordList {
         ? `<span class="mdm-pill mdm-pill-red" style="margin-left:6px">Invalid</span>`
         : "";
 
+      // Editors delete drafts only; active and retired records need Publisher.
+      const canDelete = this.canPublish || (this.canWrite && recordState === "draft");
+      const deleteButton = canDelete
+        ? `<button title="Delete" class="danger" onclick="event.stopPropagation();recordList.confirmDelete('${r._id}')">${_SVG.trash}</button>`
+        : "";
+
       const rowActions = isDeleted
         ? `<div class="mdm-rowact" style="opacity:1">
              <a href="/${schema}/${obj}/${r._id}/history" title="History">${_SVG.history}</a>
@@ -262,7 +270,7 @@ class RecordList {
         : `<div class="mdm-rowact">
              <a href="/${schema}/${obj}/${r._id}/edit" title="Edit">${_SVG.edit}</a>
              <a href="/${schema}/${obj}/${r._id}/history" title="History">${_SVG.history}</a>
-             <button title="Delete" class="danger" onclick="event.stopPropagation();recordList.confirmDelete('${r._id}')">${_SVG.trash}</button>
+             ${deleteButton}
            </div>${statePill}${validationBadge}`;
 
       const rowClick = isDeleted
@@ -341,8 +349,8 @@ class RecordList {
 
 // ── Record list page bootstrap ───────────────────────────────────────────────
 
-function initListPage(schema, obj, objConfig) {
-  window.recordList = new RecordList({ schema, obj, objConfig });
+function initListPage(schema, obj, objConfig, opts = {}) {
+  window.recordList = new RecordList({ schema, obj, objConfig, ...opts });
   document.addEventListener('click', (e) => {
     const btn = document.getElementById('tools-btn');
     const menu = document.getElementById('tools-menu');
@@ -461,7 +469,8 @@ async function loadRecordDetail(schema, obj, recordId, objConfig, opts = {}) {
   if (publishBtn) publishBtn.style.display = (opts.canPublish && recordState === "draft") ? "" : "none";
   if (retireBtn)  retireBtn.style.display  = (opts.canPublish && recordState === "active") ? "" : "none";
   if (editBtn)    editBtn.style.display    = (opts.canWrite && recordState !== "retired") ? "" : "none";
-  if (deleteBtn)  deleteBtn.style.display  = (opts.canWrite && recordState !== "retired") ? "" : "none";
+  const canDelete = (opts.canWrite && recordState === "draft") || (opts.canPublish && recordState === "active");
+  if (deleteBtn)  deleteBtn.style.display  = canDelete ? "" : "none";
 
   // Parent field
   let parentHtml = "";
